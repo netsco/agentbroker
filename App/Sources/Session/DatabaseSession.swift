@@ -32,6 +32,8 @@ final class DatabaseSession: ObservableObject {
     }
 
     private var nameWhileLocked: String?
+    /// Windows "Set Database ID": a temporary 1–99 label shown on the menu bar icon; never stored.
+    @Published var databaseID = 0
 
     var displayName: String {
         if isLocked, let n = nameWhileLocked { return n }
@@ -95,6 +97,7 @@ final class DatabaseSession: ObservableObject {
         guard let document else { return false }
         do {
             try document.save(db, force: force)
+            stampSaveMetadata()
             isDirty = false
             changedSinceSave = []
             lastError = nil
@@ -116,10 +119,20 @@ final class DatabaseSession: ObservableObject {
         }
     }
 
+    /// Mirrors the header fields the save wrote (time, user, host, app) so Properties is current.
+    private func stampSaveMetadata() {
+        db.setHeaderRaw(HeaderFieldType.lastSaveTime, Self.time32(Date()))
+        db.setHeaderRaw(HeaderFieldType.lastSaveUserHost, nil)
+        db.setHeaderRaw(HeaderFieldType.lastSaveUser, Data(NSUserName().utf8))
+        db.setHeaderRaw(HeaderFieldType.lastSaveHost, Data(systemHostName().utf8))
+        db.setHeaderRaw(HeaderFieldType.lastSaveApp, Data(PasswordDatabase.applicationName.utf8))
+    }
+
     func saveAs(_ newURL: URL) -> Bool {
         guard let document else { return false }
         do {
             try document.saveAs(db, to: newURL)
+            stampSaveMetadata()
             isDirty = false; changedSinceSave = []
             RecentDatabases.shared.add(newURL)
             changed.send()
@@ -134,14 +147,19 @@ final class DatabaseSession: ObservableObject {
 
     func verify(passphrase: String) -> Bool { document?.verifyPassphrase(passphrase) ?? false }
 
-    func changeMasterPassword(to p: String) -> Bool {
+    /// Changes the master password and saves. If the save fails, both the
+    /// in-memory passphrase and the database are restored, so the file on disk
+    /// (still encrypted with `old`) and the session agree.
+    func changeMasterPassword(from oldPassphrase: String, to p: String, clearYubiSecret: Bool = false) -> Bool {
         guard let document else { return false }
         let old = db
         document.changePassphrase(p)
         var updated = db
         updated.setHeaderRaw(HeaderFieldType.lastMasterPasswordChange, Self.time32(Date()))
+        if clearYubiSecret { updated.yubiSecretKey = nil }
         db = updated
         if save(force: false) { return true }
+        document.changePassphrase(oldPassphrase)
         db = old
         return false
     }
@@ -172,9 +190,7 @@ final class DatabaseSession: ObservableObject {
     func unlock(passphrase: String) throws {
         guard isLocked, let document else { return }
         guard document.verifyPassphrase(passphrase) else { throw PWSError.wrongPassphrase }
-        let data = try Data(contentsOf: document.url)
-        let file = try PWSV3File.read(data, passphrase: passphrase)
-        db = PasswordDatabase(file: file)
+        db = try document.reload(passphrase: passphrase)   // V3 or V4
         isDirty = false
         isLocked = false
         changed.send()

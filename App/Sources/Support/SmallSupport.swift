@@ -89,7 +89,9 @@ struct ReportView: View {
     let title: String
     var body: some View {
         VStack(spacing: 0) {
-            ScrollView { Text(text).font(.body.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding() }
+            ScrollView([.vertical, .horizontal]) {
+                Text(text).font(.body.monospaced()).textSelection(.enabled).fixedSize().frame(maxWidth: .infinity, alignment: .leading).padding()
+            }
             Divider()
             HStack {
                 Spacer()

@@ -26,14 +26,14 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         model.hosts = serviceIdentifiers.compactMap { id in
             id.type == .URL ? AutoFillShared.host(id.identifier) : id.identifier.lowercased()
         }
-        model.tryBiometricUnlock()
+        model.start()
     }
 
     /// Called when the user picks one of our suggestions in the QuickType bar.
     override func prepareInterfaceToProvideCredential(for credentialIdentity: ASPasswordCredentialIdentity) {
         model.preselect = credentialIdentity.recordIdentifier.flatMap(UUID.init(uuidString:))
         model.hosts = [AutoFillShared.host(credentialIdentity.serviceIdentifier.identifier) ?? credentialIdentity.serviceIdentifier.identifier]
-        model.tryBiometricUnlock()
+        model.start()
     }
 
     override func provideCredentialWithoutUserInteraction(for credentialIdentity: ASPasswordCredentialIdentity) {
@@ -71,6 +71,46 @@ final class PickerModel: ObservableObject {
         return AutoFillShared.defaults?.string(forKey: "AutoFillFileUUID")
     }
 
+    /// Entries offered by the running app (no secrets); non-nil means "use the app's approval flow".
+    @Published var remote: [AgentProtocol.ServiceInfo]?
+    @Published var waiting = false
+
+    /// Prefer the app: same per-request approval and access log as AI agents.
+    /// Falls back to unlocking here if the app isn't running or the database is locked.
+    func start() {
+        let req = AgentProtocol.Request(op: .autofillList, client: "AutoFill", hosts: hosts)
+        DispatchQueue.global().async {
+            let r = BridgeClient.send(req, timeout: 10)
+            DispatchQueue.main.async {
+                if let r, r.status == .ok, let list = r.services, !list.isEmpty {
+                    self.remote = list
+                    if let p = self.preselect, let s = list.first(where: { $0.id == p.uuidString }) { self.pickRemote(s) }
+                } else {
+                    self.tryBiometricUnlock()
+                }
+            }
+        }
+    }
+
+    func pickRemote(_ s: AgentProtocol.ServiceInfo) {
+        waiting = true
+        let req = AgentProtocol.Request(op: .autofill, mode: .autofill, client: "AutoFill", hosts: hosts, entryID: s.id)
+        DispatchQueue.global().async {
+            let r = BridgeClient.send(req)
+            DispatchQueue.main.async {
+                self.waiting = false
+                if let r, r.status == .ok, let u = r.values?["username"], let p = r.values?["password"] {
+                    self.complete(u, p)          // the app logged it
+                } else if let r, r.status == .denied {
+                    self.error = r.message ?? "Denied"
+                } else {
+                    self.remote = nil            // app went away / locked: unlock here instead
+                    self.tryBiometricUnlock()
+                }
+            }
+        }
+    }
+
     func tryBiometricUnlock() {
         guard db == nil, let id = fileUUID,
               let p = AutoFillShared.loadPassphrase(for: id, reason: NSLocalizedString("unlock Password Safe to fill a password", comment: "")) else { return }
@@ -84,7 +124,7 @@ final class PickerModel: ObservableObject {
             return
         }
         do {
-            db = PasswordDatabase(file: try PWSV3File.read(data, passphrase: pass))
+            db = try PasswordDatabase.read(data, passphrase: pass)   // V3 or V4 mirror
             error = ""
             if unlockMethod.isEmpty { unlockMethod = "master-password" }
             if let p = preselect, let e = db?.entry(p) { pick(e) }
@@ -125,7 +165,21 @@ struct PickerView: View {
                 Spacer()
                 if !model.hosts.isEmpty { Text(model.hosts.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary) }
             }
-            if model.db == nil {
+            if let list = model.remote {
+                Text(model.waiting ? NSLocalizedString("Approve the request in Password Safe…", comment: "")
+                                   : NSLocalizedString("Choose a login. Password Safe will ask you to approve it.", comment: ""))
+                    .font(.caption).foregroundStyle(.secondary)
+                if !model.error.isEmpty { Text(model.error).foregroundStyle(.red).font(.caption) }
+                List(list, id: \.self) { s in
+                    Button { model.pickRemote(s) } label: {
+                        VStack(alignment: .leading) {
+                            Text(s.name).font(.body)
+                            Text([s.username, AutoFillShared.host(s.url) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.buttonStyle(.plain).disabled(model.waiting)
+                }
+                HStack { Spacer(); Button(NSLocalizedString("Cancel", comment: "")) { model.cancel() }.keyboardShortcut(.cancelAction) }
+            } else if model.db == nil {
                 SecureField(NSLocalizedString("Master password", comment: ""), text: $pass).onSubmit { model.unlock(pass) }
                 if !model.error.isEmpty { Text(model.error).foregroundStyle(.red).font(.caption) }
                 HStack {

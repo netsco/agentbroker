@@ -13,7 +13,10 @@ enum MasterPasswordPanel {
         case change
         case confirm(title: String)
     }
-    enum Result { case ok(String, readOnly: Bool), changed(old: String, new: String), newDatabase, openOther, cancel }
+    /// With a YubiKey, the strings in `.ok` and `.changed` are the passkeys
+    /// derived from the key's response (upstream: the response replaces the
+    /// password), so callers handle both paths the same way.
+    enum Result { case ok(String, readOnly: Bool), changed(old: String, new: String, newIsYubi: Bool = false), newDatabase, openOther, cancel }
 
     static func present(on window: NSWindow, mode: Mode, completion: @escaping (Result) -> Void) {
         let host = HostedSheet()
@@ -60,7 +63,7 @@ final class HostedSheet: NSWindowController {
 
 struct MasterPasswordView: View {
     let mode: MasterPasswordPanel.Mode
-    let done: (MasterPasswordPanel.Result) -> Void
+    let onDone: (MasterPasswordPanel.Result) -> Void
     @State private var pass = ""
     @State private var confirm = ""
     @State private var old = ""
@@ -70,6 +73,17 @@ struct MasterPasswordView: View {
     @State private var weakAcknowledged = false
     @State private var capsLock = NSEvent.modifierFlags.contains(.capsLock)
     @FocusState private var focused: Bool
+    // YubiKey (CPKBaseDlg / CYubiMixin). In Change, the first key press
+    // answers for the old password and the second for the new one.
+    @StateObject private var yubi = YubiChallenge()
+    @StateObject private var yubiNew = YubiChallenge()
+    @State private var oldYubiPasskey: String?
+    @State private var yubiLease: YubiKeyMonitor.Lease?
+
+    /// Ends YubiKey polling and any pending request, then reports the result.
+    func done(_ r: MasterPasswordPanel.Result) { endYubi(); onDone(r) }
+
+    func endYubi() { yubi.cancel(); yubiNew.cancel(); yubiLease?.end() }
 
     var title: String {
         switch mode {
@@ -108,6 +122,7 @@ struct MasterPasswordView: View {
                 Toggle(L("Show master password"), isOn: $show)
                 if case .open = mode { Toggle(L("Open as read-only"), isOn: $readOnly) }
             }
+            yubiControls
             if capsLock { Label(L("Caps Lock is on"), systemImage: "capslock.fill").foregroundStyle(.orange).font(.caption) }
             if !warning.isEmpty { Text(warning).foregroundStyle(.red).font(.caption).fixedSize(horizontal: false, vertical: true) }
             HStack {
@@ -117,7 +132,8 @@ struct MasterPasswordView: View {
                 }
                 Spacer()
                 Button(L("Cancel")) { done(.cancel) }.keyboardShortcut(.cancelAction)
-                Button(L("OK"), action: submit).keyboardShortcut(.defaultAction).disabled(pass.isEmpty)
+                // BR1465: no closing with OK while a YubiKey request is in the air.
+                Button(L("OK"), action: submit).keyboardShortcut(.defaultAction).disabled(pass.isEmpty || yubi.busy || yubiNew.busy)
             }
         }
         .padding(20)
@@ -126,7 +142,10 @@ struct MasterPasswordView: View {
             focused = true
             DispatchQueue.main.async { focused = true } // after the window becomes key
             if case .open(_, let ro) = mode { readOnly = ro }
+            if yubiLease == nil { yubiLease = YubiKeyMonitor.shared.start() }
         }
+        .onDisappear { endYubi() }
+        .onChange(of: old) { if oldYubiPasskey != nil { oldYubiPasskey = nil; yubi.setMessage(nil) } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didUpdateNotification)) { _ in
             let c = NSEvent.modifierFlags.contains(.capsLock); if c != capsLock { capsLock = c }
         }
@@ -147,9 +166,50 @@ struct MasterPasswordView: View {
                 warning = L("This master password is weak. A good master password is at least 12 characters, or at least 8 with upper and lower case letters and a digit or symbol. Press OK again to use it anyway.")
                 return
             }
-            if case .change = mode { done(.changed(old: old, new: pass)) } else { done(.ok(pass, readOnly: false)) }
+            if case .change = mode { done(.changed(old: oldYubiPasskey ?? old, new: pass)) } else { done(.ok(pass, readOnly: false)) }
         default:
             done(.ok(pass, readOnly: readOnly))
         }
+    }
+
+    // MARK: YubiKey
+
+    @ViewBuilder var yubiControls: some View {
+        if case .change = mode {
+            YubiKeyRow(challenge: yubi, caption: L("Old master password:"), enabled: !yubiNew.busy) { yubiOld() }
+            YubiKeyRow(challenge: yubiNew, caption: L("New master password:"), enabled: !yubi.busy) { yubiNewPassword() }
+        } else {
+            YubiKeyRow(challenge: yubi) { yubiPressed() }
+        }
+    }
+
+    /// Open, unlock, confirm and new: the response is the passkey. An empty
+    /// password is accepted (YubiKey-only); otherwise it's two-factor.
+    func yubiPressed() {
+        warning = ""
+        if case .create = mode {
+            // CPasskeySetup::OnYubikeyBtn: entries must match; no weak-password check.
+            guard pass == confirm else { warning = L("The two entries do not match."); return }
+        }
+        let ro = readOnly
+        yubi.run(password: pass) { passkey in done(.ok(passkey, readOnly: ro)) }
+    }
+
+    /// Change, old password (CPasskeyChangeDlg::OnYubikeyBtn): keep the response for the old passkey.
+    func yubiOld() {
+        warning = ""
+        let typed = old
+        yubi.run(password: typed) { passkey in
+            oldYubiPasskey = passkey
+            yubi.setMessage(L("YubiKey response received for the old master password"))
+        }
+    }
+
+    /// Change, new password (CPasskeyChangeDlg::OnYubikey2Btn).
+    func yubiNewPassword() {
+        warning = ""
+        guard pass == confirm else { warning = L("The two entries do not match."); return }
+        let oldKey = oldYubiPasskey ?? old
+        yubiNew.run(password: pass) { passkey in done(.changed(old: oldKey, new: passkey, newIsYubi: true)) }
     }
 }

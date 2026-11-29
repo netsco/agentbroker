@@ -6,7 +6,16 @@
 //   pwsafe-swift create <out>  <passphrase> <input.json>
 //   pwsafe-swift resave <file> <passphrase>          (open + safe save, unchanged)
 //   pwsafe-swift totp   <file> <passphrase> <uuid> <unix-time>
+//   pwsafe-swift create <out>  <passphrase> <input.json> --v4
+//   pwsafe-swift mkrich <out>  <passphrase> [--v4]
+//   pwsafe-swift mkmulti <out.psafe4> <passphrase> <passphrase2> <passphrase3>
+//   pwsafe-swift convert <in> <passphrase> <out> v3|v4
+//   pwsafe-swift exportv12 <db> <passphrase> <out.dat> 1|2 [utf8|cp1252]
+//   pwsafe-swift readv12 <file.dat> <passphrase> [utf8|cp1252]
+//
+// dump, resave, rawdump and totp read V3 or V4.
 
+import CryptoKit
 import Foundation
 import PasswordSafeCore
 
@@ -28,6 +37,7 @@ func statusName(_ e: PWSError) -> (Int, String) {
 func t(_ d: Date?) -> Int { d.map { Int($0.timeIntervalSince1970) } ?? 0 }
 
 func entryJSON(_ e: Entry, _ db: PasswordDatabase) -> [String: Any] {
+    let v4 = db.format == .v4
     var j: [String: Any] = [
         "uuid": e.uuid.hex32, "group": e.group, "title": e.title, "user": e.username,
         "password": e.password, "notes": e.notes, "url": e.url, "email": e.email,
@@ -55,9 +65,20 @@ func entryJSON(_ e: Entry, _ db: PasswordDatabase) -> [String: Any] {
             j["entryType"] = db.dependents(of: e.uuid).contains { if case .shortcut = $0.kind { true } else { false } } ? "shortcutbase" : "aliasbase"
         } else { j["entryType"] = "normal" }
     }
-    let known: Set<UInt8> = Set((0x01...0x30).map(UInt8.init)).subtracting([0x0b, 0x1a, 0x20])
+    let known: Set<UInt8> = Set((0x01...0x30).map(UInt8.init)).subtracting(v4 ? [0x0b, 0x20] : [0x0b, 0x1a, 0x20])
     j["unknownFieldCount"] = e.fields.filter { !known.contains($0.type) }.count
+    if let r = e.attachmentRef { j["attRef"] = r.hex32 }
     return j
+}
+
+func sha256Hex(_ d: Data) -> String { hexs(Data(SHA256.hash(data: d))) }
+
+func attachmentJSON(_ a: Attachment) -> [String: Any] {
+    [
+        "uuid": a.uuid.hex32, "title": a.title, "mediaType": a.mediaType, "fileName": a.fileName, "filePath": a.filePath,
+        "ctime": t(a.created), "fileCTime": t(a.fileCreated), "fileMTime": t(a.fileModified), "fileATime": t(a.fileAccessed),
+        "size": a.content.count, "sha256": sha256Hex(a.content),
+    ]
 }
 
 func dump(_ path: String, _ pass: String) -> Never {
@@ -65,8 +86,7 @@ func dump(_ path: String, _ pass: String) -> Never {
     var out: [String: Any] = [:]
     do {
         let data = try Data(contentsOf: url)
-        let file = try PWSV3File.read(data, passphrase: pass)
-        let db = PasswordDatabase(file: file)
+        let db = try PasswordDatabase.read(data, passphrase: pass)
         out["status"] = 0; out["statusName"] = "SUCCESS"
         out["header"] = [
             "dbName": db.name, "dbDescription": db.databaseDescription,
@@ -78,6 +98,13 @@ func dump(_ path: String, _ pass: String) -> Never {
         out["entries"] = db.entries
             .sorted { ($0.title, $0.uuid.hex32) < ($1.title, $1.uuid.hex32) }
             .map { entryJSON($0, db) }
+        if db.format == .v4 {
+            // As the oracle: the attachments entries refer to, plus a count of all.
+            let refs = Set(db.entries.compactMap(\.attachmentRef))
+            out["format"] = "V4"
+            out["attachments"] = db.attachments.filter { refs.contains($0.uuid) }.sorted { $0.uuid.hex32 < $1.uuid.hex32 }.map(attachmentJSON)
+            out["attachmentCount"] = db.attachments.count
+        }
     } catch let e as PWSError {
         let (c, n) = statusName(e); out["status"] = c; out["statusName"] = n
     } catch {
@@ -88,10 +115,21 @@ func dump(_ path: String, _ pass: String) -> Never {
     exit((out["status"] as? Int) == 0 ? 0 : 1)
 }
 
-func create(_ path: String, _ pass: String, _ jsonPath: String) -> Never {
+func attachmentFrom(_ a: [String: Any]) -> Attachment {
+    func d(_ k: String) -> Date? { (a[k] as? Int).flatMap { $0 == 0 ? nil : Date(timeIntervalSince1970: TimeInterval($0)) } }
+    var content = Data((a["contentText"] as? String ?? "").utf8)
+    if let n = a["contentLength"] as? Int { content = Data((0..<n).map { UInt8($0 % 251) }) }
+    return Attachment(uuid: (a["uuid"] as? String).flatMap(UUID.init(hex32:)) ?? UUID(), title: a["title"] as? String ?? "",
+                      mediaType: a["mediaType"] as? String ?? "", fileName: a["fileName"] as? String ?? "",
+                      filePath: a["filePath"] as? String ?? "", content: content, created: d("ctime"),
+                      fileCreated: d("fileCTime"), fileModified: d("fileMTime"), fileAccessed: d("fileATime"))
+}
+
+func create(_ path: String, _ pass: String, _ jsonPath: String, v4: Bool = false) -> Never {
     guard let data = FileManager.default.contents(atPath: jsonPath),
           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { fail("bad JSON") }
     var db = PasswordDatabase()
+    if v4 { db = db.converted(to: .v4) }
     if let h = obj["header"] as? [String: Any] {
         db.name = h["dbName"] as? String ?? ""
         db.databaseDescription = h["dbDescription"] as? String ?? ""
@@ -140,7 +178,8 @@ func create(_ path: String, _ pass: String, _ jsonPath: String) -> Never {
         if let ty = ej["entryType"] as? String, let b = ej["baseUUID"] as? String, ty == "alias" || ty == "shortcut" {
             pending.append((idx, ty, b))
         }
-        db.entries.append(e)
+        if v4, let a = ej["attachment"] as? [String: Any] { e.pendingAttachmentChange = .set(attachmentFrom(a)); db.update(e) }
+        else { db.entries.append(e) }
     }
     for (i, ty, b) in pending {
         guard let u = UUID(hex32: b) else { continue }
@@ -167,7 +206,7 @@ func resave(_ path: String, _ pass: String) -> Never {
 
 func totp(_ path: String, _ pass: String, _ uuid: String, _ time: String) -> Never {
     do {
-        let db = PasswordDatabase(file: try PWSV3File.read(Data(contentsOf: URL(fileURLWithPath: path)), passphrase: pass))
+        let db = try PasswordDatabase.read(Data(contentsOf: URL(fileURLWithPath: path)), passphrase: pass)
         guard let u = UUID(hex32: uuid), let e = db.entry(u), let p = e.totp, let ts = Double(time) else { fail("no such entry / no TOTP", 1) }
         print(try p.codeString(at: Date(timeIntervalSince1970: ts)))
     } catch { fail("totp failed: \(error)", 1) }
@@ -179,18 +218,33 @@ func hexs(_ d: Data) -> String { d.map { String(format: "%02x", $0) }.joined() }
 /// Every raw field, for byte-level comparisons.
 func rawdump(_ path: String, _ pass: String) -> Never {
     do {
-        let f = try PWSV3File.read(Data(contentsOf: URL(fileURLWithPath: path)), passphrase: pass)
-        let out: [String: Any] = [
-            "header": f.header.map { [Int($0.type), hexs($0.data)] as [Any] },
-            "records": f.records.map { r in r.map { [Int($0.type), hexs($0.data)] as [Any] } },
-        ]
+        let data = try Data(contentsOf: URL(fileURLWithPath: path))
+        var out: [String: Any]
+        if DatabaseCodec.detect(data) == .v4 {
+            let f = try PWSV4File.read(data, passphrase: pass)
+            out = [
+                "format": "V4",
+                "header": f.header.map { [Int($0.type), hexs($0.data)] as [Any] },
+                "records": f.records.map { r in r.map { [Int($0.type), hexs($0.data)] as [Any] } },
+                "attachments": f.attachments.map { a in ["fields": a.fields.map { [Int($0.type), hexs($0.data)] as [Any] }, "content": hexs(a.content)] as [String: Any] },
+                "keyBlocks": f.keyBlocks.count,
+            ]
+        } else {
+            let f = try PWSV3File.read(data, passphrase: pass)
+            out = [
+                "header": f.header.map { [Int($0.type), hexs($0.data)] as [Any] },
+                "records": f.records.map { r in r.map { [Int($0.type), hexs($0.data)] as [Any] } },
+            ]
+        }
         FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])); print()
     } catch { fail("rawdump failed: \(error)", 1) }
     exit(0)
 }
 
-/// A file exercising fields the JSON contract can't express.
-func mkrich(_ path: String, _ pass: String) -> Never {
+/// A file exercising fields the JSON contract can't express. With `v4`, the
+/// same database in V4 (its V3 attachment becomes an attachment record), plus
+/// an alias, a shortcut and a second attachment with every time field.
+func mkrich(_ path: String, _ pass: String, v4: Bool = false) -> Never {
     var db = PasswordDatabase(name: "Rich ✓")
     db.databaseDescription = "fields beyond the JSON contract"
     db.emptyGroups = ["Only.Empty"]
@@ -221,6 +275,18 @@ func mkrich(_ path: String, _ pass: String) -> Never {
     e.setRaw(0xdf, Data("unknown-testing".utf8)); e.setRaw(0xe5, Data([0xde, 0xad]))   // unknown record fields
     db.entries.append(e)
     db.recentlyUsed = [e.uuid]
+    if v4 {
+        db = db.converted(to: .v4)
+        var base = Entry(title: "Base", now: Date(timeIntervalSince1970: 1_650_000_000)); base.password = "base-pw"
+        var alias = Entry(title: "Alias", now: Date(timeIntervalSince1970: 1_650_000_001)); alias.makeAlias(of: base.uuid)
+        var sc = Entry(title: "Shortcut", now: Date(timeIntervalSince1970: 1_650_000_002)); sc.makeShortcut(of: e.uuid) // (upstream drops an entry that is both an alias base and a shortcut base)
+        base.pendingAttachmentChange = .set(Attachment(title: "Doc ✓", mediaType: "application/pdf", fileName: "d.pdf", filePath: "/tmp/x/",
+                                                       content: Data((0..<4097).map { UInt8($0 % 253) }), created: Date(timeIntervalSince1970: 1_650_000_100),
+                                                       fileCreated: Date(timeIntervalSince1970: 1_600_000_000), fileModified: Date(timeIntervalSince1970: 1_600_000_500),
+                                                       fileAccessed: Date(timeIntervalSince1970: 1_600_000_900)))
+        db.update(base); db.update(alias); db.update(sc)
+        db.recentlyUsed = [alias.uuid, e.uuid]
+    }
     do {
         let doc = try DatabaseDocument.create(url: URL(fileURLWithPath: path), passphrase: pass, database: db, overwrite: true,
                                               backupPolicy: BackupPolicy(enabled: false, safetyArchive: nil))
@@ -229,10 +295,66 @@ func mkrich(_ path: String, _ pass: String) -> Never {
     exit(0)
 }
 
+/// A V4 file with three master passwords.
+func mkmulti(_ path: String, _ p1: String, _ p2: String, _ p3: String) -> Never {
+    var kbs = PWSV4KeyBlocks()
+    kbs.addKeyBlock(current: p1, new: p1); kbs.addKeyBlock(current: p1, new: p2); kbs.addKeyBlock(current: p1, new: p3)
+    var db = PasswordDatabase(name: "Three keys").converted(to: .v4)
+    var e = Entry(title: "Shared", now: Date(timeIntervalSince1970: 1_700_000_000)); e.password = "team secret"
+    db.update(e)
+    do { try db.v4FileForSaving(keyBlocks: kbs).write(passphrase: p2).write(to: URL(fileURLWithPath: path)) }
+    catch { fail("mkmulti failed: \(error)", 1) }
+    exit(0)
+}
+
+func convert(_ inPath: String, _ pass: String, _ outPath: String, _ to: String) -> Never {
+    do {
+        let db = try PasswordDatabase.read(Data(contentsOf: URL(fileURLWithPath: inPath)), passphrase: pass)
+        let doc = try DatabaseDocument.create(url: URL(fileURLWithPath: outPath), passphrase: pass,
+                                              database: db.converted(to: to == "v4" ? .v4 : .v3), overwrite: true,
+                                              backupPolicy: BackupPolicy(enabled: false, safetyArchive: nil))
+        doc.close()
+    } catch { fail("convert failed: \(error)", 1) }
+    exit(0)
+}
+
+func encodingArg(_ s: String?) -> PWSV1V2.Encoding { s == "cp1252" ? .windows1252 : .utf8 }
+
+func exportv12(_ path: String, _ pass: String, _ out: String, _ which: String, _ enc: String?) -> Never {
+    do {
+        let db = try PasswordDatabase.read(Data(contentsOf: URL(fileURLWithPath: path)), passphrase: pass)
+        try PWSV1V2.write(db, version: which == "1" ? .v1 : .v2, passphrase: pass, encoding: encodingArg(enc))
+            .write(to: URL(fileURLWithPath: out))
+    } catch { fail("exportv12 failed: \(error)", 1) }
+    exit(0)
+}
+
+func readv12(_ path: String, _ pass: String, _ enc: String?) -> Never {
+    do {
+        let (v, prefs, recs) = try PWSV1V2.read(Data(contentsOf: URL(fileURLWithPath: path)), passphrase: pass, encoding: encodingArg(enc))
+        let out: [String: Any] = [
+            "format": v == .v1 ? "V1" : "V2", "preferences": prefs,
+            "records": recs.map { ["uuid": $0.uuid?.hex32 ?? "", "group": $0.group, "title": $0.title, "user": $0.username,
+                                   "password": $0.password, "notes": $0.notes] },
+        ]
+        FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys, .prettyPrinted])); print()
+    } catch let e as PWSError {
+        let (c, n) = statusName(e)
+        print("{\"status\": \(c), \"statusName\": \"\(n)\"}"); exit(1)
+    } catch { fail("readv12 failed: \(error)", 1) }
+    exit(0)
+}
+
 let a = CommandLine.arguments
 switch (a.count > 1 ? a[1] : "", a.count) {
 case ("dump", 4): dump(a[2], a[3])
 case ("create", 5): create(a[2], a[3], a[4])
+case ("create", 6) where a[5] == "--v4": create(a[2], a[3], a[4], v4: true)
+case ("mkrich", 5) where a[4] == "--v4": mkrich(a[2], a[3], v4: true)
+case ("mkmulti", 6): mkmulti(a[2], a[3], a[4], a[5])
+case ("convert", 6): convert(a[2], a[3], a[4], a[5])
+case ("exportv12", 6), ("exportv12", 7): exportv12(a[2], a[3], a[4], a[5], a.count > 6 ? a[6] : nil)
+case ("readv12", 4), ("readv12", 5): readv12(a[2], a[3], a.count > 4 ? a[4] : nil)
 case ("resave", 4): resave(a[2], a[3])
 case ("rawdump", 4): rawdump(a[2], a[3])
 case ("mkrich", 4): mkrich(a[2], a[3])

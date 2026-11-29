@@ -31,7 +31,7 @@ public enum PWSError: Error, Equatable, Sendable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .notPasswordSafe3: "This isn't a Password Safe V3 database."
+        case .notPasswordSafe3: "This isn't a Password Safe database."
         case .truncated: "The database file is truncated."
         case .wrongPassphrase: "Incorrect master password."
         case .unsupportedVersion(let v): "Unsupported database format version (major \(v))."

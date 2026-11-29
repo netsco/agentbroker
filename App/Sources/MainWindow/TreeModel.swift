@@ -34,14 +34,21 @@ nonisolated struct TreeOptions {
 nonisolated enum TreeBuilder {
     /// Builds the root's children. `visible` filters entries (find/filter/subviews);
     /// empty groups are only shown when no filter is active.
-    static func build(_ db: PasswordDatabase, options: TreeOptions, visible: ((Entry) -> Bool)?) -> [TreeNode] {
+    /// `emptyGroupVisible` decides which empty groups show while filtering (nil = hide all).
+    static func build(_ db: PasswordDatabase, options: TreeOptions, visible: ((Entry) -> Bool)?,
+                      emptyGroupVisible: ((String) -> Bool)? = nil) -> [TreeNode] {
         let entries = db.entries.filter { visible?($0) ?? true }
-        func sorter(_ a: Entry, _ b: Entry) -> Bool {
+        func eff(_ e: Entry) -> Entry {
+            if case .shortcut = e.kind, let b = db.base(of: e) { return b }
+            return e
+        }
+        func sorter(_ a0: Entry, _ b0: Entry) -> Bool {
+            let a = eff(a0), b = eff(b0)
             let r: ComparisonResult
             switch options.sortKey {
-            case .title: r = a.title.localizedStandardCompare(b.title)
+            case .title: r = a0.title.localizedStandardCompare(b0.title)
             case .user: r = a.username.localizedStandardCompare(b.username)
-            case .group: r = a.group.localizedStandardCompare(b.group)
+            case .group: r = a0.group.localizedStandardCompare(b0.group)
             case .url: r = a.url.localizedStandardCompare(b.url)
             case .email: r = a.email.localizedStandardCompare(b.email)
             case .notes: r = a.notes.localizedStandardCompare(b.notes)
@@ -52,7 +59,7 @@ nonisolated enum TreeBuilder {
             case .accessed: r = (a.lastAccessed ?? .distantPast).compare(b.lastAccessed ?? .distantPast)
             case .expires: r = (a.expires ?? .distantFuture).compare(b.expires ?? .distantFuture)
             }
-            if r == .orderedSame { return a.title.localizedStandardCompare(b.title) == .orderedAscending }
+            if r == .orderedSame { return a0.title.localizedStandardCompare(b0.title) == .orderedAscending }
             return options.ascending ? r == .orderedAscending : r == .orderedDescending
         }
 
@@ -72,8 +79,8 @@ nonisolated enum TreeBuilder {
             groups[path] = g
             return g
         }
-        if visible == nil {
-            for g in db.emptyGroups { _ = groupNode(Entry.splitGroup(g)) }
+        for g in db.emptyGroups where visible == nil || (emptyGroupVisible?(g) ?? false) {
+            _ = groupNode(Entry.splitGroup(g))
         }
         for e in entries.sorted(by: sorter) {
             let parent = groupNode(e.groupPath)

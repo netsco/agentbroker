@@ -116,7 +116,8 @@ private struct EntryDetailContent: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(entry.title).font(.title2.weight(.semibold)).lineLimit(2)
+                    Text(entry.title).font(.title2.weight(.semibold)).lineLimit(2).truncationMode(.tail)
+                        .minimumScaleFactor(0.8).allowsTightening(true)
                     if entry.isProtected { Image(systemName: "lock.fill").foregroundStyle(.secondary).help(L("Protected entry")) }
                     if AgentAccess.isAllowed(entry.uuid, in: owner.session) {
                         Image(systemName: "sparkles").foregroundStyle(.purple).help(L("AI agents may request this entry (each request needs your approval)"))
@@ -125,7 +126,10 @@ private struct EntryDetailContent: View {
                 Group {
                     switch entry.kind {
                     case .alias where db.base(of: entry) != nil: Text(String(format: L("Alias of %@"), db.base(of: entry)!.title))
-                    case .shortcut where db.base(of: entry) != nil: Text(String(format: L("Shortcut to %@"), db.base(of: entry)!.title))
+                    case .shortcut where db.base(of: entry) != nil:
+                        let b = db.base(of: entry)!
+                        Label((entry.groupPath.isEmpty ? "" : entry.groupPath.joined(separator: " › ") + "  ") + "→ " + (b.group.isEmpty ? b.title : b.group + " › " + b.title),
+                              systemImage: "link")
                     default: Text(entry.groupPath.isEmpty ? " " : entry.groupPath.joined(separator: " › "))
                     }
                 }.font(.callout).foregroundStyle(.secondary)

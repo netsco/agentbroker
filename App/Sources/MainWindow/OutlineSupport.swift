@@ -39,7 +39,10 @@ enum Columns {
         header.addItem(.separator())
         header.addItem(withTitle: L("Reset Columns"), action: #selector(MainWindowController.resetColumns(_:)), keyEquivalent: "")
         o.headerView?.menu = header
+        headerMenu = header
     }
+
+    @MainActor static var headerMenu: NSMenu?
 
     static var visible: Set<String> {
         get {
@@ -67,6 +70,7 @@ enum Columns {
             o.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         }
         o.headerView = flat ? (o.headerView ?? NSTableHeaderView()) : nil
+        o.headerView?.menu = headerMenu
         o.indentationPerLevel = flat ? 0 : 16
         o.sizeLastColumnToFit()
         o.enclosingScrollView?.hasHorizontalScroller = flat
@@ -311,6 +315,7 @@ final class TreeCell: NSTableCellView {
     private let title = NSTextField(labelWithString: "")
     private let subtitle = NSTextField(labelWithString: "")
     private let badge = NSTextField(labelWithString: "")
+    private let badgeBG = NSView()
 
     init(owner: MainWindowController) {
         super.init(frame: .zero)
@@ -324,14 +329,29 @@ final class TreeCell: NSTableCellView {
         subtitle.lineBreakMode = .byTruncatingTail
         subtitle.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         subtitle.textColor = .secondaryLabelColor
-        badge.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        badge.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize - 1, weight: .medium)
         badge.textColor = .secondaryLabelColor
         textField = title
-        for v in [iconBG, icon, title, subtitle, badge] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        badgeBG.wantsLayer = true
+        badgeBG.layer?.cornerRadius = 7
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        badgeBG.addSubview(badge)
+        NSLayoutConstraint.activate([
+            badge.leadingAnchor.constraint(equalTo: badgeBG.leadingAnchor, constant: 6),
+            badge.trailingAnchor.constraint(equalTo: badgeBG.trailingAnchor, constant: -6),
+            badge.topAnchor.constraint(equalTo: badgeBG.topAnchor, constant: 1),
+            badge.bottomAnchor.constraint(equalTo: badgeBG.bottomAnchor, constant: -1),
+        ])
+        for v in [iconBG, icon, title, subtitle, badgeBG] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         badge.setContentHuggingPriority(.required, for: .horizontal)
         badge.setContentCompressionResistancePriority(.required, for: .horizontal)
+        badgeBG.setContentCompressionResistancePriority(.required, for: .horizontal)
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         subtitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // The name's width is its text width (set in configure), so the pill follows it;
+        // when the row is too narrow, the required trailing limit wins and the name truncates.
+        titleWidth = title.widthAnchor.constraint(equalToConstant: 10)
+        titleWidth.priority = .defaultHigh
         twoLine = [title.bottomAnchor.constraint(equalTo: centerYAnchor, constant: 1),
                    subtitle.topAnchor.constraint(equalTo: centerYAnchor, constant: 0)]
         oneLine = [title.centerYAnchor.constraint(equalTo: centerYAnchor)]
@@ -341,14 +361,18 @@ final class TreeCell: NSTableCellView {
             iconBG.widthAnchor.constraint(equalToConstant: 24), iconBG.heightAnchor.constraint(equalToConstant: 24),
             icon.centerXAnchor.constraint(equalTo: iconBG.centerXAnchor), icon.centerYAnchor.constraint(equalTo: iconBG.centerYAnchor),
             title.leadingAnchor.constraint(equalTo: iconBG.trailingAnchor, constant: 8),
+            titleWidth,
+            badgeBG.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 6),
+            badgeBG.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            badgeBG.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
             subtitle.leadingAnchor.constraint(equalTo: title.leadingAnchor),
-            title.trailingAnchor.constraint(lessThanOrEqualTo: badge.leadingAnchor, constant: -6),
-            subtitle.trailingAnchor.constraint(lessThanOrEqualTo: badge.leadingAnchor, constant: -6),
-            badge.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            badge.centerYAnchor.constraint(equalTo: centerYAnchor),
+            subtitle.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
         ] + oneLine)
     }
+    private var titleWidth: NSLayoutConstraint!
     private var twoLine: [NSLayoutConstraint] = []
+    private var normalTitleColor: NSColor = .labelColor
     private var oneLine: [NSLayoutConstraint] = []
 
     required init?(coder: NSCoder) { fatalError() }
@@ -363,6 +387,7 @@ final class TreeCell: NSTableCellView {
         title.stringValue = t
         if italic { title.font = NSFontManager.shared.convert(Fonts.tree, toHaveTrait: .italicFontMask) }
         title.textColor = color
+        normalTitleColor = color
         title.isEditable = editable
         subtitle.stringValue = s ?? ""
         subtitle.isHidden = s == nil
@@ -370,11 +395,22 @@ final class TreeCell: NSTableCellView {
         NSLayoutConstraint.activate(s == nil ? oneLine : twoLine)
         badge.stringValue = b ?? ""
         badge.isHidden = b == nil
+        title.sizeToFit()
+        titleWidth.constant = ceil(title.attributedStringValue.size().width) + 6
+        badgeBG.isHidden = b == nil
+        badgeBG.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
         icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         if !plain { iconBG.layer?.backgroundColor = tint.cgColor }
     }
 
     override var backgroundStyle: NSView.BackgroundStyle {
-        didSet { subtitle.textColor = backgroundStyle == .emphasized ? .alternateSelectedControlTextColor.withAlphaComponent(0.8) : .secondaryLabelColor }
+        didSet {
+            let sel = backgroundStyle == .emphasized
+            // Coloured titles (expired / changed) become white on the blue selection for contrast.
+            title.textColor = sel ? .alternateSelectedControlTextColor : normalTitleColor
+            subtitle.textColor = sel ? .alternateSelectedControlTextColor.withAlphaComponent(0.8) : .secondaryLabelColor
+            badge.textColor = sel ? .alternateSelectedControlTextColor : .secondaryLabelColor
+            badgeBG.layer?.backgroundColor = (sel ? NSColor.white.withAlphaComponent(0.25) : NSColor.quaternaryLabelColor).cgColor
+        }
     }
 }

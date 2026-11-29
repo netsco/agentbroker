@@ -64,23 +64,57 @@ extension Entry {
     public var attachmentModified: Date? { time(FieldType.attMTime) }
 }
 
-/// The V3 in-entry attachment (fields 0x25–0x29).
+/// An entry's attachment as the editor's Attachment tab shows it: the V3
+/// in-entry attachment (fields 0x25–0x29) or a V4 attachment record.
 public struct EntryAttachment: Equatable, Sendable {
     public var title: String
     public var mediaType: String
     public var fileName: String
+    /// The attached file's modification time ("Last Modified date").
     public var modified: Date?
+    /// The attached file's creation time ("Creation date", upstream's
+    /// FILECTIME). V3 doesn't store it, so for V3 it's known only for a file
+    /// imported in this editing session.
+    public var created: Date?
     public var content: Data
+    /// V4: the record this came from or will be saved as (keeps its UUID,
+    /// file path, other times and unknown fields).
+    public var record: Attachment?
 
-    public init(title: String, mediaType: String, fileName: String, modified: Date?, content: Data) {
+    public init(title: String, mediaType: String, fileName: String, modified: Date?, content: Data, created: Date? = nil) {
         self.title = title; self.mediaType = mediaType.isEmpty ? "unknown" : mediaType
-        self.fileName = fileName; self.modified = modified; self.content = content
+        self.fileName = fileName; self.modified = modified; self.content = content; self.created = created
     }
 
     public init?(entry e: Entry) {
-        guard e.hasAttachment || e.raw(FieldType.attContent) != nil || !e.attachmentTitle.isEmpty else { return nil }
+        guard !(e.raw(FieldType.attMediaType)?.isEmpty ?? true) || e.raw(FieldType.attContent) != nil || !e.attachmentTitle.isEmpty else { return nil }
         title = e.attachmentTitle; mediaType = e.attachmentMediaType; fileName = e.attachmentFileName
         modified = e.attachmentModified; content = e.attachmentContent
+    }
+
+    /// A V4 attachment record.
+    public init(attachment a: Attachment) {
+        title = a.title; mediaType = a.mediaType.isEmpty ? "unknown" : a.mediaType; fileName = a.fileName
+        modified = a.fileModified; created = a.fileCreated; content = a.content; record = a
+    }
+
+    /// A file being attached (CItemAtt::Import): content, name, media type,
+    /// times and, for V4, a new record.
+    public init(importing url: URL, now: Date = Date()) throws {
+        self.init(attachment: try Attachment.importing(url, now: now))
+    }
+
+    /// The V4 record to save: the original one updated with these values, or
+    /// a new one stamped as added at `now`.
+    public func attachmentRecord(now: Date = Date()) -> Attachment {
+        var a = record ?? Attachment(mediaType: mediaType, content: content, created: now)
+        if a.title != title { a.title = title }
+        if a.mediaType != mediaType { a.mediaType = mediaType }
+        if a.fileName != fileName { a.fileName = fileName }
+        if a.content != content { a.content = content }
+        if a.fileModified != modified { a.fileModified = modified }
+        if a.fileCreated != created { a.fileCreated = created }
+        return a
     }
 }
 
@@ -134,6 +168,20 @@ public struct EntryEdits: Equatable, Sendable {
     public var expiryIntervalDays: Int
     public var policy: EntryPolicyChoice
     public var attachment: EntryAttachment?
+    /// Set by `init(entry:in:)` for a V4 database: the attachment lives in its
+    /// own record, and `apply` hands the change to `PasswordDatabase.update`.
+    public private(set) var v4Attachment = false
+    private var originalV4Attachment: EntryAttachment?
+
+    /// Edits for an entry of `db`, with its V4 attachment if `db` is V4.
+    public init(entry e: Entry, in db: PasswordDatabase) {
+        self.init(entry: e)
+        if db.format == .v4 {
+            v4Attachment = true
+            attachment = db.attachment(for: e).map(EntryAttachment.init(attachment:))
+            originalV4Attachment = attachment
+        }
+    }
 
     public init(entry e: Entry) {
         group = e.group; title = e.title; username = e.username
@@ -208,8 +256,11 @@ public struct EntryEdits: Equatable, Sendable {
             e.expires = expires
         }
 
-        let oldAtt = EntryAttachment(entry: e)
-        if oldAtt != attachment {
+        if v4Attachment {
+            if attachment != originalV4Attachment {
+                e.pendingAttachmentChange = attachment.map { .set($0.attachmentRecord(now: now)) } ?? .remove
+            }
+        } else if EntryAttachment(entry: e) != attachment {
             for t in [FieldType.attTitle, FieldType.attMediaType, FieldType.attFileName, FieldType.attMTime, FieldType.attContent] {
                 e.setRaw(t, nil)
             }

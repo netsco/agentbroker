@@ -9,10 +9,24 @@ import PasswordSafeCore
 @MainActor enum AttachmentSupport {
     private static var windows: [NSWindowController] = []
 
+    /// The attachment an entry carries (V3) or refers to (V4, looked up in
+    /// the database of the window's session).
+    static func attachment(of e: Entry, on w: NSWindow) -> EntryAttachment? {
+        if e.attachmentRef != nil {
+            let db = (w.windowController as? MainWindowController)?.session.db
+                ?? (w.sheetParent?.windowController as? MainWindowController)?.session.db
+            return db?.attachment(for: e).map(EntryAttachment.init(attachment:))
+        }
+        return EntryAttachment(entry: e)
+    }
+
     static func view(_ e: Entry, on w: NSWindow) {
-        guard e.hasAttachment else { NSSound.beep(); return }
-        let data = e.attachmentContent
-        let type = e.attachmentMediaType.lowercased()
+        guard e.hasAttachment, let a = attachment(of: e, on: w) else { NSSound.beep(); return }
+        view(title: a.title, fileName: a.fileName, mediaType: a.mediaType, data: a.content, on: w)
+    }
+
+    static func view(title: String, fileName: String, mediaType: String, data: Data, on w: NSWindow) {
+        let type = mediaType.lowercased()
         let content: NSView
         if type == "application/pdf" || data.starts(with: Array("%PDF".utf8)), let doc = PDFDocument(data: data) {
             let v = PDFView(); v.document = doc; v.autoScales = true
@@ -29,7 +43,7 @@ import PasswordSafeCore
         }
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 480), styleMask: [.titled, .closable, .resizable, .miniaturizable],
                            backing: .buffered, defer: false)
-        let name = e.attachmentTitle.isEmpty ? e.attachmentFileName : e.attachmentTitle
+        let name = title.isEmpty ? fileName : title
         win.title = L("View Attachment") + (name.isEmpty ? "" : " – " + name)
         win.isReleasedWhenClosed = false
         win.sharingType = LaunchOptions.allowScreenCapture ? .readOnly : .none
@@ -44,17 +58,30 @@ import PasswordSafeCore
     }
 
     static func export(_ e: Entry, on w: NSWindow) {
-        guard e.hasAttachment else { NSSound.beep(); return }
+        guard e.hasAttachment, let a = attachment(of: e, on: w) else { NSSound.beep(); return }
+        export(title: a.title, fileName: a.fileName, mediaType: a.mediaType, data: a.content, times: (a.created, a.modified), on: w)
+    }
+
+    /// Saves the attachment; as upstream, the exported file gets the original
+    /// file's creation and modification times back where they're known.
+    static func export(title: String, fileName: String, mediaType: String, data: Data,
+                       times: (created: Date?, modified: Date?) = (nil, nil), on w: NSWindow) {
         let p = NSSavePanel()
         p.title = L("Export Attachment")
-        let name = e.attachmentFileName.isEmpty ? (e.attachmentTitle.isEmpty ? "attachment" : e.attachmentTitle) : e.attachmentFileName
+        let name = fileName.isEmpty ? (title.isEmpty ? "attachment" : title) : fileName
         p.nameFieldStringValue = (name as NSString).lastPathComponent
-        if let t = UTType(mimeType: e.attachmentMediaType) { p.allowedContentTypes = [t]; p.allowsOtherFileTypes = true }
-        let data = e.attachmentContent
+        if let t = UTType(mimeType: mediaType) { p.allowedContentTypes = [t]; p.allowsOtherFileTypes = true }
         p.beginSheetModal(for: w) { r in
             guard r == .OK, let url = p.url else { return }
-            do { try write(data, to: url) }
-            catch { Alerts.error(String(format: L("Could not open file: %@ for writing."), url.path), info: error.localizedDescription) }
+            do {
+                try write(data, to: url)
+                var attrs: [FileAttributeKey: Any] = [:]
+                if let c = times.created { attrs[.creationDate] = c }
+                if let m = times.modified { attrs[.modificationDate] = m }
+                if !attrs.isEmpty { try? FileManager.default.setAttributes(attrs, ofItemAtPath: url.path) }
+            } catch {
+                Alerts.error(String(format: L("Could not open file: %@ for writing."), url.path), info: error.localizedDescription)
+            }
         }
     }
 

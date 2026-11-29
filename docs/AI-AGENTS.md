@@ -50,3 +50,13 @@ everything else, never containing secret values:
 Each record: time, client, process chain and pid, mode, requested refs, matched
 entries, reason, command, decision (approved/denied/locked/not-found) and how it was
 authorised.
+
+## AutoFill uses the same flow
+The AutoFill extension sends `autofillList` (candidate entries for the site, no secrets)
+and then `autofill` (one entry) requests over the same bridge; each fill gets the same
+approval prompt ("AutoFill wants to fill a login": website, entry, Touch ID/password) and
+the same log record (source `autofill`). It doesn't need the entry to be on the AI-agent
+allow list (it uses the database chosen in Manage › AutoFill…), and works even when AI-agent
+access is off. In signed builds the socket lives in the app-group container
+(`~/Library/Group Containers/<TEAM>.org.pwsafe.mac/agent.sock`) with a symlink at the
+Application Support path the CLI uses.

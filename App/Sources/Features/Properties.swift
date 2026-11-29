@@ -57,7 +57,8 @@ struct DatabasePropertiesInfo {
         groups = db.allGroups.count
         emptyGroups = db.emptyGroups.count
         entries = db.entries.count
-        attachments = db.entries.filter(\.hasAttachment).count
+        // As upstream: V4 counts attachment records, V3 entries with an attachment.
+        attachments = db.format == .v4 ? db.attachments.count : db.entries.filter(\.hasAttachment).count
         if db.lastSavedBy.isEmpty && db.lastSavedOn.isEmpty {
             savedBy = unknown
         } else {
@@ -69,7 +70,8 @@ struct DatabasePropertiesInfo {
         passwordSet = date(db.lastMasterPasswordChange)
         // Upstream: "In Headers(Yes|No)/In Entries(<number of records with unknown fields>|No)", or "None".
         let hdrUnknown = db.header.contains { !Self.knownHeaderTypes.contains($0.type) }
-        let recUnknown = db.entries.filter { $0.fields.contains { !Self.knownRecordTypes.contains($0.type) } }.count
+        let knownRecord = db.format == .v4 ? Self.knownRecordTypes.union([V4FieldType.attRef]) : Self.knownRecordTypes
+        let recUnknown = db.entries.filter { $0.fields.contains { !knownRecord.contains($0.type) } }.count
         if hdrUnknown || recUnknown > 0 {
             unknownFields = String(format: L("In Headers(%@)/In Entries("), hdrUnknown ? L("Yes") : L("No"))
                 + (recUnknown == 0 ? L("No") : "\(recUnknown)") + ")"

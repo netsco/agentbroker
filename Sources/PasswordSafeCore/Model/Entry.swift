@@ -55,6 +55,9 @@ public enum FieldType {
 /// touch the field they own, so unknown or unsupported fields are kept.
 public struct Entry: Identifiable, Hashable, Sendable {
     public var fields: [RawField]
+    /// A V4 attachment change from the editor, never written to disk:
+    /// `PasswordDatabase.update(_:)` applies it to `attachments` and ATTREF.
+    public var pendingAttachmentChange: AttachmentChange?
 
     public init(fields: [RawField]) { self.fields = fields }
 
@@ -188,7 +191,8 @@ public struct Entry: Identifiable, Hashable, Sendable {
         return TOTPParameters(base32Secret: key, digits: digits, timeStep: step, startTime: start, algorithm: algo)
     }
 
-    public var hasAttachment: Bool { !(raw(FieldType.attMediaType)?.isEmpty ?? true) }
+    /// A V3 in-record attachment, or a reference to a V4 attachment record.
+    public var hasAttachment: Bool { !(raw(FieldType.attMediaType)?.isEmpty ?? true) || attachmentRef != nil }
     public var attachmentTitle: String { text(FieldType.attTitle) }
     public var attachmentFileName: String { text(FieldType.attFileName) }
     public var attachmentMediaType: String { text(FieldType.attMediaType) }

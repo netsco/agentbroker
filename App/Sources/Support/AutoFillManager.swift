@@ -69,6 +69,7 @@ final class AutoFillManager {
         switch a.runModal() {
         case .alertFirstButtonReturn:
             databasePath = s.url?.path
+            AgentBridge.shared.startIfEnabled()   // AutoFill requests go through the app's approval flow
             AuditLog.append(AuditRecord(source: "autofill", event: "autofill-enabled", entries: [s.displayName],
                                         detail: a.suppressionButton?.state == .on ? "Touch ID unlock requested" : nil))
             sessionUpdated(s)
@@ -90,6 +91,7 @@ final class AutoFillManager {
         AuditLog.append(AuditRecord(source: "autofill", event: "autofill-disabled"))
         if let id = AutoFillShared.defaults?.string(forKey: "AutoFillFileUUID") { AutoFillShared.deletePassphrase(for: id) }
         databasePath = nil
+        if !AgentBridge.shared.isEnabled { AgentBridge.shared.stop() }
         if let m = AutoFillShared.mirrorURL { try? FileManager.default.removeItem(at: m) }
         ASCredentialIdentityStore.shared.removeAllCredentialIdentities(nil)
     }

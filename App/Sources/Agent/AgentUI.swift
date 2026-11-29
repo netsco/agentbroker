@@ -23,7 +23,7 @@ enum AgentAuthorization {
             result = (approved, grant); NSApp.stopModal()
         }
         host.setView(view)
-        host.window!.title = L("AI Agent Request")
+        host.window!.title = mode == .autofill ? L("AutoFill Request") : L("AI Agent Request")
         host.window!.level = .modalPanel
         host.window!.center()
         host.window!.makeKeyAndOrderFront(nil)
@@ -36,9 +36,12 @@ enum AgentAuthorization {
         guard result.approved else { return nil }
 
         // Second factor: the user, not just a click (which another process could synthesise).
-        let reason = mode == .reveal
-            ? String(format: L("reveal a secret from \"%@\" to an AI agent"), items.first?.entry.title ?? "")
-            : L("let an AI agent use secrets from Password Safe")
+        let reason: String
+        switch mode {
+        case .reveal: reason = String(format: L("reveal a secret from \"%@\" to an AI agent"), items.first?.entry.title ?? "")
+        case .autofill: reason = String(format: L("fill your login for %@"), items.first?.name ?? "")
+        case .inject: reason = L("let an AI agent use secrets from Password Safe")
+        }
         if let method = authenticate(reason: reason) { return Decision(method: method, grantMinutes: result.grant) }
         // Fallback: master password.
         var ok = false
@@ -76,10 +79,11 @@ struct AgentRequestView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                Image(systemName: mode == .reveal ? "eye.trianglebadge.exclamationmark" : "key.horizontal.fill")
+                Image(systemName: mode == .reveal ? "eye.trianglebadge.exclamationmark" : (mode == .autofill ? "globe" : "key.horizontal.fill"))
                     .font(.system(size: 30)).foregroundStyle(mode == .reveal ? .orange : .accentColor)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(mode == .reveal ? L("An AI agent wants to SEE a secret") : L("An AI agent wants to use secrets"))
+                    Text(mode == .reveal ? L("An AI agent wants to SEE a secret")
+                         : (mode == .autofill ? L("AutoFill wants to fill a login") : L("An AI agent wants to use secrets")))
                         .font(.headline)
                     Text(request.client ?? "pwsafe-agent").font(.caption).foregroundStyle(.secondary)
                 }
@@ -90,7 +94,12 @@ struct AgentRequestView: View {
                     row(L("Process"), "\(peer.executable) (pid \(peer.pid))")
                     if let r = request.reason, !r.isEmpty { row(L("Reason given"), "“\(r)”") }
                     ForEach(Array(items.enumerated()), id: \.offset) { _, it in
-                        row(mode == .inject ? "$\(it.name)" : L("Secret"), "\(it.field) of \(it.entry)")
+                        if mode == .autofill {
+                            row(L("Website"), it.name)
+                            row(L("Entry"), "\(it.field) of \(it.entry)")
+                        } else {
+                            row(mode == .inject ? "$\(it.name)" : L("Secret"), "\(it.field) of \(it.entry)")
+                        }
                     }
                     if let c = request.command, !c.isEmpty {
                         row(L("Command"), c.map { $0.contains(" ") ? "'\($0)'" : $0 }.joined(separator: " "), mono: true)
@@ -99,7 +108,9 @@ struct AgentRequestView: View {
             }
             Text(mode == .reveal
                  ? L("The value will be returned to the agent and may be stored in its conversation history. Only allow this if you trust the request.")
-                 : L("The secrets go only into the command's environment; the agent sees its output with the values redacted. Check the command: it could send the secrets elsewhere."))
+                 : (mode == .autofill
+                    ? L("The username and password will be filled into the page or app that asked. Check the website is the one you expect.")
+                    : L("The secrets go only into the command's environment; the agent sees its output with the values redacted. Check the command: it could send the secrets elsewhere.")))
                 .font(.caption).foregroundStyle(mode == .reveal ? .orange : .secondary).fixedSize(horizontal: false, vertical: true)
             if grantsAllowed {
                 Toggle(L("Allow this exact command again for 15 minutes without asking"), isOn: $grant).font(.callout)
@@ -107,7 +118,7 @@ struct AgentRequestView: View {
             HStack {
                 Spacer()
                 Button(L("Deny")) { done(false, nil) }.keyboardShortcut(.cancelAction)
-                Button(mode == .reveal ? L("Reveal…") : L("Allow…")) { done(true, grant ? 15 : nil) }
+                Button(mode == .reveal ? L("Reveal…") : (mode == .autofill ? L("Fill…") : L("Allow…"))) { done(true, grant ? 15 : nil) }
             }
         }
         .padding(20).frame(width: 520)

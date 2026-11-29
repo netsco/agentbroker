@@ -4,7 +4,14 @@ import Foundation
 public struct PasswordDatabase: Equatable, Sendable {
     public var header: [RawField]
     public var entries: [Entry]
+    /// Key-stretching iterations in V3 terms (a V4 file stores 1/7 of this,
+    /// as upstream's PWSfileV4 reports it).
     public var iterations: UInt32
+    /// The file format this database is saved in.
+    public var format: DatabaseFormat = .v3
+    /// V4 attachment records (always empty for V3, whose attachments live in
+    /// the entries' own fields).
+    public var attachments: [Attachment] = []
 
     public static let applicationName = "Password Safe for macOS V1.00"
 
@@ -89,7 +96,8 @@ public struct PasswordDatabase: Equatable, Sendable {
 
     public var namedPolicies: [String: PasswordPolicy] {
         get {
-            guard let d = headerRaw(HeaderFieldType.passwordPolicies), d.count != 20 || d.prefix(4).allSatisfy({ ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x61 && $0 <= 0x66) || ($0 >= 0x41 && $0 <= 0x46) }) else { return [:] }
+            // A 20-byte 0x10 field may be a pre-3.30 YubiKey secret (upstream's own test).
+            guard let d = headerRaw(HeaderFieldType.passwordPolicies), !Self.isOldYubiSecretKey(d) else { return [:] }
             return NamedPolicies.decode(String(decoding: d, as: UTF8.self))
         }
         set { setHeaderRaw(HeaderFieldType.passwordPolicies, newValue.isEmpty ? nil : Data(NamedPolicies.encode(newValue).utf8)) }
@@ -114,11 +122,20 @@ public struct PasswordDatabase: Equatable, Sendable {
 
     public func entry(_ id: UUID) -> Entry? { entries.first { $0.uuid == id } }
 
+    /// Adds or replaces an entry, applying any pending V4 attachment change.
     public mutating func update(_ e: Entry) {
+        var e = e
+        applyAttachmentChange(&e)
         if let i = entries.firstIndex(where: { $0.uuid == e.uuid }) { entries[i] = e } else { entries.append(e) }
     }
 
-    public mutating func remove(_ id: UUID) { entries.removeAll { $0.uuid == id } }
+    /// Removes an entry, and its V4 attachment if nothing else refers to it
+    /// (as upstream's DeleteEntryCommand does).
+    public mutating func remove(_ id: UUID) {
+        let ref = entry(id)?.attachmentRef
+        entries.removeAll { $0.uuid == id }
+        if let ref, !entries.contains(where: { $0.attachmentRef == ref }) { attachments.removeAll { $0.uuid == ref } }
+    }
 
     /// The entry an alias or shortcut points at, if it exists.
     public func base(of e: Entry) -> Entry? {
@@ -149,8 +166,16 @@ public struct PasswordDatabase: Equatable, Sendable {
 
     // MARK: Serialisation
 
-    /// Raw file form, stamping last-save metadata as upstream does.
+    /// Raw V3 file form, stamping last-save metadata as upstream does. A V4
+    /// database is converted first (see `converted(to:)`).
     public func fileForSaving(now: Date = Date(), user: String = NSUserName(), host: String = systemHostName()) -> PWSV3File {
+        // converted(to:) also drops any ATTREF, which V3 has no records for.
+        let needsConversion = format != .v3 || entries.contains { $0.attachmentRef != nil }
+        let db = (needsConversion ? converted(to: .v3) : self).stamped(now: now, user: user, host: host)
+        return PWSV3File(header: db.header, records: db.entries.map(\.fields), iterations: db.iterations)
+    }
+
+    func stamped(now: Date, user: String, host: String) -> PasswordDatabase {
         var db = self
         if db.headerRaw(HeaderFieldType.uuid) == nil { db.setHeaderRaw(HeaderFieldType.uuid, Data(UUID().bytes)) }
         if db.headerRaw(HeaderFieldType.nonDefaultPrefs) == nil { db.setHeaderRaw(HeaderFieldType.nonDefaultPrefs, Data()) }
@@ -159,6 +184,6 @@ public struct PasswordDatabase: Equatable, Sendable {
         db.setHeaderRaw(HeaderFieldType.lastSaveUser, Data(user.utf8))
         db.setHeaderRaw(HeaderFieldType.lastSaveHost, Data(host.utf8))
         db.setHeaderRaw(HeaderFieldType.lastSaveApp, Data(PasswordDatabase.applicationName.utf8))
-        return PWSV3File(header: db.header, records: db.entries.map(\.fields), iterations: db.iterations)
+        return db
     }
 }

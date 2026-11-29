@@ -60,6 +60,8 @@ extension MainWindowController: NSMenuItemValidation, NSMenuDelegate, NSToolbarI
             item.state = e.map { AgentAccess.isAllowed($0.uuid, in: s) } ?? false ? .on : .off
             return one && !s.isLocked
         case #selector(showAgentAccess(_:)): return true
+        case #selector(showYubiKeyConfig(_:)): return rw
+        case #selector(convertToV3(_:)): return s.db.format == .v4 && !s.isLocked
         case #selector(toggleDetailPane(_:)): item.state = (detailPane?.isHidden ?? true) ? .off : .on; return true
         case #selector(undo(_:)): return s.undoManager.canUndo && rw
         case #selector(redo(_:)): return s.undoManager.canRedo && rw
@@ -240,6 +242,10 @@ extension MainWindowController: NSMenuItemValidation, NSMenuDelegate, NSToolbarI
                 for e in session.db.entries where e.group == g || e.group.hasPrefix(g + ".") { uuids.insert(e.uuid) }
             }
         }
+        if uuids.contains(where: { session.entry($0)?.isProtected ?? false }) {
+            Alerts.info(L("This entry is protected and can't be deleted."), info: L("Unprotect it first (Edit › Unprotect Entry)."))
+            return
+        }
         let deps = uuids.flatMap { session.db.dependents(of: $0).map(\.uuid) }.filter { !uuids.contains($0) }
         var msg = uuids.count == 1 && groups.isEmpty ? L("Delete this entry?") : String(format: L("Delete %d entries?"), uuids.count)
         if !groups.isEmpty { msg = String(format: L("Delete the group and the %d entries in it?"), uuids.count) }
@@ -332,6 +338,7 @@ extension MainWindowController: NSMenuItemValidation, NSMenuDelegate, NSToolbarI
         while session.db.allGroups.contains(full(name)) { name = L("New Group") + " \(n)"; n += 1 }
         let path = full(name)
         session.perform(L("Add Group")) { $0.emptyGroups = $0.emptyGroups + [path] }
+        reload()
         if !parent.isEmpty { expandGroup(parent) }
         for r in 0..<outline.numberOfRows where (outline.item(atRow: r) as? TreeNode)?.groupPath == path {
             outline.selectRowIndexes(IndexSet(integer: r), byExtendingSelection: false)
@@ -366,19 +373,23 @@ extension MainWindowController: NSMenuItemValidation, NSMenuDelegate, NSToolbarI
 
     // MARK: Clipboard
 
+    /// Windows CClearQuestionDlg ("Confirm copy of password to clipboard", on by default).
+    static func confirmPasswordCopy() -> Bool {
+        guard !AppPrefs.shared.bool("dontaskquestion") else { return true }
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert()
+        a.messageText = L("The password will be copied to the clipboard.")
+        a.informativeText = L("Remember that other programs can read the clipboard. It is cleared when you lock or close the database, minimise (if set in Options) or quit.")
+        a.addButton(withTitle: L("OK")); a.addButton(withTitle: L("Cancel"))
+        a.showsSuppressionButton = true; a.suppressionButton?.title = L("Don't remind me again")
+        let ok = a.runModal() == .alertFirstButtonReturn
+        if a.suppressionButton?.state == .on { AppPrefs.shared.set("dontaskquestion", true) }
+        return ok
+    }
+
     func copyField(_ value: String, sensitive: Bool, action: String, isPassword: Bool = false) {
         guard !value.isEmpty else { NSSound.beep(); return }
-        if isPassword, !AppPrefs.shared.bool("dontaskquestion") {
-            // Windows CClearQuestionDlg ("Confirm copy of password to clipboard", on by default)
-            let a = NSAlert()
-            a.messageText = L("The password will be copied to the clipboard.")
-            a.informativeText = L("Remember that other programs can read the clipboard. It is cleared when you lock or close the database, minimise (if set in Options) or quit.")
-            a.addButton(withTitle: L("OK")); a.addButton(withTitle: L("Cancel"))
-            a.showsSuppressionButton = true; a.suppressionButton?.title = L("Don't remind me again")
-            let ok = a.runModal() == .alertFirstButtonReturn
-            if a.suppressionButton?.state == .on { AppPrefs.shared.set("dontaskquestion", true) }
-            guard ok else { return }
-        }
+        if isPassword, !Self.confirmPasswordCopy() { return }
         Clipboard.shared.copy(value, sensitive: sensitive, action: action, excludeFromHistory: session.prefs.bool("ExcludeFromClipboardHistory"))
         if let u = selectedEntry?.uuid { session.noteAccess(u) }
     }
@@ -510,11 +521,33 @@ extension MainWindowController: NSMenuItemValidation, NSMenuDelegate, NSToolbarI
 
     @objc func saveDocument(_ sender: Any?) { _ = session.save() }
 
-    @objc func saveDocumentAs(_ sender: Any?) {
-        guard let w = window else { return }
+    /// V4 → V3: writes a verified V3 copy (attachments kept), then opens it.
+    @objc func convertToV3(_ sender: Any?) {
+        guard let w = window, let doc = session.document else { return }
         let p = NSSavePanel()
         p.allowedContentTypes = [.passwordSafeDB]
-        p.nameFieldStringValue = session.url?.lastPathComponent ?? "pwsafe.psafe3"
+        p.nameFieldStringValue = (session.url?.deletingPathExtension().lastPathComponent ?? "pwsafe") + ".psafe3"
+        p.message = L("Save a V3 copy of this database (same master password). The V4 file is not changed.")
+        p.beginSheetModal(for: w) { [weak self] r in
+            guard let self, r == .OK, let dest = p.url else { return }
+            do {
+                try doc.writeCopy(self.session.db.converted(to: .v3), to: dest)
+                RecentDatabases.shared.add(dest)
+                self.window?.performClose(nil)
+                AppController.shared.open(url: dest, readOnly: false)
+            } catch {
+                Alerts.error(L("Conversion failed"), info: error.localizedDescription + "\n\n" + L("The V4 database was not changed."))
+            }
+        }
+    }
+
+    @objc func saveDocumentAs(_ sender: Any?) {
+        if session.db.format == .v4 { convertToV3(sender); return }
+        guard let w = window else { return }
+        let p = NSSavePanel()
+        let v4 = session.db.format == .v4
+        p.allowedContentTypes = [v4 ? .passwordSafeDB4 : .passwordSafeDB]
+        p.nameFieldStringValue = session.url?.lastPathComponent ?? (v4 ? "pwsafe.psafe4" : "pwsafe.psafe3")
         p.beginSheetModal(for: w) { [weak self] r in
             guard r == .OK, let u = p.url else { return }
             _ = self?.session.saveAs(u); self?.reload()
@@ -529,6 +562,12 @@ extension MainWindowController: NSMenuItemValidation, NSMenuDelegate, NSToolbarI
 
     @objc func changeMode(_ sender: Any?) {
         guard let w = window, !session.isLocked else { return }
+        if session.db.format == .v4 {
+            if Alerts.confirm(L("V4 databases can only be opened read-only."), info: L("Convert it to a V3 database to edit it?"), ok: L("Convert to V3…")) {
+                convertToV3(sender)
+            }
+            return
+        }
         let toRO = !session.isReadOnly
         if toRO {
             guard confirmClose() else { return }
@@ -544,9 +583,11 @@ extension MainWindowController: NSMenuItemValidation, NSMenuDelegate, NSToolbarI
     @objc func changeMasterPassword(_ sender: Any?) {
         guard let w = window else { return }
         MasterPasswordPanel.present(on: w, mode: .change) { [weak self] r in
-            guard let self, case .changed(let old, let new) = r else { return }
+            guard let self, case .changed(let old, let new, let newIsYubi) = r else { return }
             guard self.session.verify(passphrase: old) else { Alerts.error(L("The old master password is not correct")); return }
-            if self.session.changeMasterPassword(to: new) { Alerts.info(L("The master password has been changed.")) }
+            // Upstream: moving to a plain password forgets the stored YubiKey secret.
+            let clearYubi = !newIsYubi && self.session.db.yubiSecretKey != nil
+            if self.session.changeMasterPassword(from: old, to: new, clearYubiSecret: clearYubi) { Alerts.info(L("The master password has been changed.")) }
         }
     }
 

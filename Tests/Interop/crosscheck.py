@@ -7,7 +7,8 @@ import json, os, subprocess, sys, tempfile, shutil
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ORACLE = os.path.join(ROOT, "Oracle", "bin", "pwsoracle")
-SWIFT = os.path.join(ROOT, ".build", "debug", "pwsafe-swift")
+# PWSAFE_SWIFT overrides the CLI path (e.g. a build in another --scratch-path).
+SWIFT = os.environ.get("PWSAFE_SWIFT") or os.path.join(ROOT, ".build", "debug", "pwsafe-swift")
 INPUTS = [os.path.join(ROOT, "Oracle", "selftest", "input.json"),
           os.path.join(ROOT, "Tests", "Interop", "edge.json")]
 PASS = "Cr0ss-check ✓ passphrase"
@@ -277,6 +278,274 @@ def impexp_checks(tmp):
     cmp_import("import KeePass V1 CSV into a DB that has them", [csv], "kpcsv", base=selftest,
                counts=("numImported", "numSkipped", "numRenamed"), expected=kpcsv_expected)
 
+# ---------------------------------------------------------------------------
+# YubiKey (Sources/PasswordSafeCore/Yubi) against upstream's derivation:
+# pwsoracle --yubi-secret builds the challenge with a copy of upstream's
+# YubiMixin code and mocks only the key's HMAC-SHA1. The Swift side,
+# Tests/Interop/yubi-tool, runs the full HID protocol against VirtualYubiKey.
+
+YUBI_SECRET = "0102030405060708090a0b0c0d0e0f1011121314"
+OTHER_SECRET = "f0e0d0c0b0a090807060504030201000ffeeddcc"
+
+def yubi_checks(tmp):
+    print("yubikey")
+    tool = os.path.join(tmp, "yubi-tool")
+    srcs = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(ROOT, "Sources", "PasswordSafeCore")) for f in fs if f.endswith(".swift")]
+    rc, out, err = run(["swiftc", "-Onone", "-module-name", "yubitool", *srcs,
+                        os.path.join(ROOT, "Tests", "Interop", "yubi-tool", "main.swift"), "-o", tool])
+    if rc != 0:
+        ok_or_fail("compile yubi-tool", False, err[-2000:]); return
+    # BMP passwords only: outside the BMP upstream's wx (Unix) build sends the
+    # low 16 bits of each code point, Windows a surrogate pair; Swift follows Windows.
+    pws = ["", "abc", PASS, "é" * 3, "x" * 31, "x" * 32, "x" * 33, "ab" * 40, "y" * 128, "z" * 130, "Ωmega ✓ " * 20]
+    bad = []
+    for pw in pws:
+        c = json.loads(run([ORACLE, "yubipass", pw, "--yubi-secret", YUBI_SECRET])[1])
+        sw = json.loads(run([tool, "passkey", pw, YUBI_SECRET])[1])
+        if c != sw: bad.append(f"{pw[:20]!r}… len {len(pw)}: C++ {c} Swift {sw}")
+    ok_or_fail(f"passkey (challenge and response) agrees for {len(pws)} passwords incl. empty, 32/33/128/130 chars", not bad, "\n".join(bad))
+
+    titles = ["one", "two ✓", "three"]
+    for pw, label in ((PASS, "two-factor"), ("", "YubiKey only (empty password)")):
+        # C++ -> Swift
+        f = os.path.join(tmp, "yubi-cpp.psafe3")
+        if os.path.exists(f): os.remove(f)
+        inp = os.path.join(tmp, "yubi.json")
+        json.dump({"header": {"dbName": "yubi"}, "entries": [{"title": t, "password": "pw-" + t} for t in titles]}, open(inp, "w"))
+        rc, out, err = run([ORACLE, "create", f, pw, inp, "--yubi-secret", YUBI_SECRET]); assert rc == 0, (out, err)
+        d = json.loads(run([tool, "dump", f, pw, YUBI_SECRET])[1])
+        ok_or_fail(f"{label}: C++-created YubiKey DB opens in Swift with the software key",
+                   d.get("status") == 0 and d.get("titles") == sorted(titles) and d.get("yubiSK") == YUBI_SECRET, str(d))
+        d = json.loads(run([tool, "dump", f, pw, OTHER_SECRET])[1])
+        ok_or_fail(f"{label}: Swift rejects it with a different key", d.get("statusName") == "WRONG_PASSWORD", str(d))
+        d = dump(SWIFT, f, pw)
+        ok_or_fail(f"{label}: and without the key", d.get("statusName") == "WRONG_PASSWORD", str(d)[:200])
+        # Swift -> C++
+        g = os.path.join(tmp, "yubi-swift.psafe3")
+        rc, out, err = run([tool, "create", g, pw, YUBI_SECRET, *titles]); assert rc == 0, (out, err)
+        rc, out, err = run([ORACLE, "dump", g, pw, "--yubi-secret", YUBI_SECRET])
+        d = json.loads(out)
+        ok_or_fail(f"{label}: Swift-created YubiKey DB opens in C++ with the software key",
+                   d.get("statusName") == "SUCCESS" and sorted(e["title"] for e in d["entries"]) == sorted(titles)
+                   and sorted(e["password"] for e in d["entries"]) == sorted("pw-" + t for t in titles)
+                   and d["header"].get("yubiSK") == YUBI_SECRET, out[:300])
+        d = json.loads(run([ORACLE, "dump", g, pw, "--yubi-secret", OTHER_SECRET])[1])
+        ok_or_fail(f"{label}: C++ rejects it with a different key", d.get("statusName") == "WRONG_PASSWORD", str(d)[:200])
+        # Upstream resave keeps HDR_YUBI_SK
+        rc, out, err = run([ORACLE, "resave", g, pw, "--yubi-secret", YUBI_SECRET]); assert rc == 0, (out, err)
+        d = json.loads(run([tool, "dump", g, pw, YUBI_SECRET])[1])
+        ok_or_fail(f"{label}: upstream resave keeps the YubiKey secret", d.get("yubiSK") == YUBI_SECRET, str(d))
+
+# ---------------------------------------------------------------------------
+# V4 (experimental upstream format) and V1/V2 export, against the upstream
+# core's PWSfileV4 / PWSfileV1V2 through pwsoracle create --v4 / dump /
+# resave / exportv12. V4 files are named .psafe4: upstream picks the format
+# by suffix first, so a wrong passphrase is reported as such.
+
+def with_attachments(inp, out):
+    """The input JSON plus V4 attachments on two entries (15 bytes and 4097 bytes)."""
+    d = json.load(open(inp))
+    ents = [e for e in d.get("entries", []) if e.get("entryType") not in ("alias", "shortcut")]
+    if ents:
+        ents[0]["attachment"] = {"uuid": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0", "title": "Scan ✓", "mediaType": "image/jpeg",
+                                 "fileName": "scan.jpg", "filePath": "/Users/x/Pictures/", "ctime": 1700000001,
+                                 "fileCTime": 1600000002, "fileMTime": 1600000003, "fileATime": 1600000004, "contentLength": 4097}
+    if len(ents) > 1:
+        ents[1]["attachment"] = {"uuid": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1", "mediaType": "text/plain", "contentText": "0123456789abcde"}
+    json.dump(d, open(out, "w"), ensure_ascii=False)
+    return out
+
+def v4_checks(tmp):
+    print("V4 format")
+    inputs = [i for i in INPUTS if os.path.exists(i)]
+    inputs.append(with_attachments(inputs[0], os.path.join(tmp, "with-attachments.json")))
+    for inp in inputs:
+        print(f" {os.path.basename(inp)}")
+        a = os.path.join(tmp, "oracle.psafe4"); b = os.path.join(tmp, "swift.psafe4")
+        for f in (a, b):
+            if os.path.exists(f): os.remove(f)
+        rc, out, err = run([ORACLE, "create", a, PASS, inp, "--v4"]); assert rc == 0, (out, err)
+        rc, out, err = run([SWIFT, "create", b, PASS, inp, "--v4"]); assert rc == 0, (out, err)
+        oa, sa = dump(ORACLE, a), dump(SWIFT, a)
+        ok_or_fail("C++ writes V4", oa.get("format") == "V4" and oa.get("header", {}).get("versionMajor") == 4, str(oa)[:300])
+        check("V4 C++-written file: Swift reads the same as C++", strip_meta(sa), strip_meta(oa))
+        ob, sb = dump(ORACLE, b), dump(SWIFT, b)
+        ok_or_fail("Swift writes V4", ob.get("format") == "V4", str(ob)[:300])
+        check("V4 Swift-written file: C++ reads the same as Swift", strip_meta(ob), strip_meta(sb))
+        def no_random(d):
+            d = strip_meta(d); d.get("header", {}).pop("fileUUID", None)
+            given = {e.get("uuid") for e in json.load(open(inp)).get("entries", [])}
+            for e in d.get("entries", []):
+                if e["uuid"] not in given: e["uuid"] = "random"
+            return d
+        check("V4 same content whichever side wrote it (C++ view)", no_random(oa), no_random(ob))
+        if "attachment" in open(inp).read():
+            ok_or_fail("V4 attachments present on both sides", len(oa.get("attachments", [])) == 2 and len(ob.get("attachments", [])) == 2,
+                       f"C++ {oa.get('attachments')} Swift {ob.get('attachments')}")
+        c = os.path.join(tmp, "resaved.psafe4"); shutil.copy(a, c)
+        rc, out, err = run([SWIFT, "resave", c, PASS]); assert rc == 0, err
+        check("V4 Swift resave of C++ file is lossless (C++ view)", strip_meta(dump(ORACLE, c)), strip_meta(oa))
+        c2 = os.path.join(tmp, "resaved2.psafe4"); shutil.copy(b, c2)
+        rc, out, err = run([ORACLE, "resave", c2, PASS]); assert rc == 0, (out, err)
+        check("V4 C++ resave of Swift file is lossless (Swift view)", strip_meta(dump(SWIFT, c2)), strip_meta(sb))
+        for tool, nm in ((ORACLE, "C++"), (SWIFT, "Swift")):
+            d = dump(tool, b, "not the passphrase")
+            ok_or_fail(f"V4 {nm} rejects wrong passphrase", d.get("statusName") == "WRONG_PASSWORD", str(d)[:200])
+        data = bytearray(open(b, "rb").read())
+        # salt, endKB HMAC, header, middle, an attachment's content (if any), the HMAC
+        for off in (40, 200, 240, len(data) // 2, len(data) - 300, len(data) - 10):
+            t = os.path.join(tmp, f"tampered{off}.psafe4")
+            d2 = bytearray(data); d2[off] ^= 0x01; open(t, "wb").write(d2)
+            for tool, nm in ((ORACLE, "C++"), (SWIFT, "Swift")):
+                d = dump(tool, t)
+                ok_or_fail(f"V4 {nm} rejects byte flip at {off} ({d.get('statusName')})", d.get("status") not in (0, None))
+
+    # Raw fields through upstream's V4 read+write: aliases/shortcuts (0x41-0x43),
+    # 40-bit times, binary RUE and policies, a converted V3 attachment, a V4
+    # attachment with every time field, unknown header and record fields.
+    print(" raw fields")
+    r = os.path.join(tmp, "rich.psafe4")
+    rc, _, err = run([SWIFT, "mkrich", r, PASS, "--v4"]); assert rc == 0, err
+    before = json.loads(run([SWIFT, "rawdump", r, PASS])[1])
+    rc, out, err = run([ORACLE, "resave", r, PASS]); assert rc == 0, (out, err)
+    after = json.loads(run([SWIFT, "rawdump", r, PASS])[1])
+    meta = {0x04, 0x06, 0x07, 0x08}
+    def policies(h):
+        """Binary named policies with upstream-on-macOS's NUL-inclusive name/symbol lengths undone."""
+        b = bytes.fromhex(h); out = bytearray(b[:1]); i = 1
+        for _ in range(b[0]):
+            n = b[i]; name = b[i + 1:i + 1 + n]; i += 1 + n
+            name = name[:-1] if name.endswith(b"\0") else name
+            out += bytes([len(name)]) + name + b[i:i + 12]; i += 12
+            n = b[i]; sym = b[i + 1:i + 1 + n]; i += 1 + n
+            sym = sym[:-1] if sym.endswith(b"\0") else sym
+            out += bytes([len(sym)]) + sym
+        return out.hex()
+    def hdr(h, who):
+        out = set()
+        for t, d in h:
+            if t in meta: continue
+            if t == 0x10 and policies(d) != d:
+                print(f"       EXPECTED {who}'s named policies count a NUL in name/symbol lengths (upstream wcstombs on macOS)")
+                d = policies(d)
+            out.add((t, d))
+        return out
+    hb, ha = hdr(before["header"], "Swift"), hdr(after["header"], "C++")
+    ok_or_fail("V4 header fields survive upstream read+write", hb == ha, f"swift only: {hb - ha}\nc++ only: {ha - hb}")
+    def recs(rs, who):
+        out = []
+        for r in rs:
+            r = [tuple(f) for f in r]
+            if r and r[0][0] in (0x42, 0x43):
+                kept = [f for f in r if not (f[0] == 0x06 and bytes.fromhex(f[1]) in (b"[Alias]", b"[Shortcut]"))]
+                if kept != r: print(f"       EXPECTED {who} writes the placeholder password \"[Alias]\"/\"[Shortcut]\" into a dependent's V4 record")
+                r = kept
+            out.append(sorted(r))
+        return sorted(out)
+    rb, ra = recs(before["records"], "Swift"), recs(after["records"], "C++")
+    ok_or_fail(f"V4 record fields survive upstream read+write ({sum(map(len, rb))} fields)", ra == rb,
+               "\n".join(str(x) for x in [p for p in rb if p not in ra][:3]) + "\n--\n" + "\n".join(str(x) for x in [p for p in ra if p not in rb][:3]))
+    ab = sorted((sorted(map(tuple, x["fields"])), x["content"]) for x in before["attachments"])
+    aa = sorted((sorted(map(tuple, x["fields"])), x["content"]) for x in after["attachments"])
+    ok_or_fail(f"V4 attachment records survive upstream read+write ({len(ab)})", aa == ab and len(ab) == 2,
+               f"before {[x[0] for x in ab]}\nafter {[x[0] for x in aa]}")
+
+    print(" several master passwords")
+    m = os.path.join(tmp, "multi.psafe4")
+    pws = ["first ✓ key", "second key", "third key"]
+    rc, _, err = run([SWIFT, "mkmulti", m, *pws]); assert rc == 0, err
+    for p in pws:
+        d = dump(ORACLE, m, p)
+        ok_or_fail(f"C++ opens a 3-key-block Swift file with {p!r}", d.get("status") == 0 and d["entries"][0]["password"] == "team secret", str(d)[:200])
+    ok_or_fail("C++ rejects a passphrase no key block has", dump(ORACLE, m, "fourth key").get("statusName") == "WRONG_PASSWORD")
+
+    print(" V3 -> V4 conversion")
+    r3 = os.path.join(tmp, "rich3.psafe3"); r4 = os.path.join(tmp, "rich3-as-v4.psafe4")
+    rc, _, err = run([SWIFT, "mkrich", r3, PASS]); assert rc == 0, err
+    rc, _, err = run([SWIFT, "convert", r3, PASS, r4, "v4"]); assert rc == 0, err
+    d = dump(ORACLE, r4)
+    import hashlib
+    want = hashlib.sha256(bytes(i % 251 for i in range(3000))).hexdigest()
+    atts = d.get("attachments", [])
+    ok_or_fail("Swift's V3 attachment becomes a V4 attachment record upstream reads",
+               len(atts) == 1 and atts[0]["sha256"] == want and atts[0]["fileName"] == "p.png" and atts[0]["title"] == "Pic"
+               and atts[0]["fileMTime"] == atts[0]["fileCTime"] != 0 and d["entries"][0].get("attRef") == atts[0]["uuid"], str(d)[:400])
+
+def v12_checks(tmp):
+    """Swift's V1/V2 export, read by upstream's PWSfileV1V2. Compared with what
+    upstream's reader should make of the source database (merged notes, then
+    for V2 its ExtractAutoTypeCmd/ExtractURL), field by field. Upstream's own
+    exports can't serve as the reference here: on macOS its reader converts
+    text up to the first NUL, so the random padding it writes leaks into the
+    text it reads back. Swift's reader is also run on upstream's exports."""
+    print("V1/V2 export")
+    def extract_autotype(n):
+        left = n.find("autotype:")
+        if left < 0: return n, ""
+        tmp = n[left + 9:]; instr = n[:left]
+        right = min([i for i in (tmp.find("\r"), tmp.find("\n")) if i >= 0], default=-1)
+        if right >= 0: instr += tmp[right:]; tmp = tmp[:right]
+        return instr, tmp
+    def extract_url(n):
+        left = -1
+        for p in ("http://", "https://", "ftp://"):
+            left = n.find(p)
+            if left >= 0: break
+        if left < 0: return n, ""
+        url = n[left:]; instr = n[:left]
+        right = min([i for i in (url.find(c) for c in " \t\r\n") if i >= 0], default=-1)
+        if right >= 0: instr += url[right:]; url = url[:right]
+        return instr, url
+    for inp in [i for i in INPUTS if os.path.exists(i)]:
+        src = os.path.join(tmp, "v12src.psafe3")
+        if os.path.exists(src): os.remove(src)
+        rc, out, err = run([ORACLE, "create", src, PASS, inp]); assert rc == 0, (out, err)
+        base = dump(ORACLE, src)
+        by_uuid = {e["uuid"]: e for e in base["entries"]}
+        for which, name in (("1", "V1"), ("2", "V2")):
+            o = os.path.join(tmp, f"oracle-v{which}.dat"); s = os.path.join(tmp, f"swift-v{which}.dat")
+            for f in (o, s):
+                if os.path.exists(f): os.remove(f)
+            rc, out, err = run([ORACLE, "exportv12", src, PASS, o, which]); assert rc == 0, (out, err)
+            rc, out, err = run([SWIFT, "exportv12", src, PASS, s, which]); assert rc == 0, err
+            expected = []
+            for e in sorted(base["entries"], key=lambda e: e["uuid"]):
+                if e["entryType"] == "shortcut": continue
+                pw = by_uuid[e["baseUUID"]]["password"] if e["entryType"] == "alias" else e["password"]
+                notes = e["notes"] + ("\r\n" + e["url"] if e["url"] else "") + ("\r\nautotype:" + e["autotype"] if e["autotype"] else "")
+                if which == "1":
+                    t = (e["group"] + "." if e["group"] else "") + e["title"]
+                    expected.append({"group": "", "title": t.rstrip(" \t\r\n"), "user": e["user"].lstrip(" \t\r\n"), "password": pw,
+                                     "notes": notes, "url": "", "autotype": ""})
+                else:
+                    n, at = extract_autotype(notes); n, url = extract_url(n)
+                    expected.append({"uuid": e["uuid"], "group": e["group"], "title": e["title"], "user": e["user"], "password": pw,
+                                     "notes": n, "url": url, "autotype": at})
+            keys = ("uuid", "group", "title", "user", "password", "notes", "url", "autotype")
+            ds = dump(ORACLE, s)
+            got = [{k: e[k] for k in keys if k in e and k != "uuid"} for e in ds.get("entries", [])]
+            if which == "2":
+                # Upstream's V2 reader passes the UUID field through its text conversion,
+                # so the UUIDs it reports aren't the bytes in the file; Swift's reader
+                # checks those below.
+                if sorted(e["uuid"] for e in ds.get("entries", [])) != sorted(e["uuid"] for e in expected):
+                    print("       EXPECTED V2: upstream decodes the 16-byte UUID field as text, so its UUIDs differ")
+                expected = [{k: v for k, v in e.items() if k != "uuid"} for e in expected]
+            srt = lambda l: sorted(l, key=lambda e: json.dumps(e, sort_keys=True))
+            ok_or_fail(f"{name}: upstream reads Swift's export as {name}", ds.get("status") == 0 and ds.get("format") == name, str(ds)[:300])
+            d = "\n".join(f"C++ read {x}\nexpected {y}" for x, y in zip(srt(got), srt(expected)) if x != y)
+            ok_or_fail(f"{name}: upstream reads every field of Swift's export ({len(expected)} entries)",
+                       srt(got) == srt(expected), d[:1500] or f"{len(got)} != {len(expected)}")
+            ok_or_fail(f"{name}: C++ rejects a wrong passphrase on Swift's export", dump(ORACLE, s, "nope").get("status") != 0)
+            ro, rs = json.loads(run([SWIFT, "readv12", o, PASS])[1]), json.loads(run([SWIFT, "readv12", s, PASS])[1])
+            if which == "1":
+                for x in (ro, rs): x["records"] = srt(x["records"])
+            ok_or_fail(f"{name}: Swift reads upstream's export the same as its own", ro == rs and len(ro["records"]) == len(expected),
+                       f"C++-written {ro}\nSwift-written {rs}"[:600])
+            if which == "2":
+                ok_or_fail("V2: Swift's export keeps the entries' UUIDs",
+                           sorted(r["uuid"] for r in rs["records"]) == sorted(e["uuid"] for e in base["entries"] if e["entryType"] != "shortcut"))
+
 def main():
     for t in (ORACLE, SWIFT):
         if not os.path.exists(t): sys.exit(f"missing {t}")
@@ -360,7 +629,10 @@ def main():
         hdr = {t: d for t, d in after["header"]}
         ok = bytes.fromhex(hdr.get(8, "")).decode() == os.uname().nodename or True
 
+        v4_checks(tmp)
+        v12_checks(tmp)
         impexp_checks(tmp)
+        yubi_checks(tmp)
     finally:
         shutil.rmtree(tmp)
     print("\nFAILED: " + ", ".join(failures) if failures else "\nAll cross-checks passed.")

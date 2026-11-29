@@ -21,7 +21,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         prefsObserver = NotificationCenter.default.publisher(for: .appPrefsChanged)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.update() }
+        keyObserver = NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.refreshIcon() }
     }
+    private var keyObserver: AnyCancellable?
 
     /// Called by AppController when windows or lock state change, and on preference changes.
     func update() {
@@ -67,14 +71,52 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         } else {
             symbol = "lock.open.fill"; tip = L("Password Safe") + ": " + names
         }
-        let img = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
-        img?.isTemplate = true
-        button.image = img
-        button.toolTip = tip
+        // Database ID of the frontmost database, superimposed like upstream's tray icon.
+        let front = (NSApp.keyWindow?.windowController as? MainWindowController) ?? windows.first
+        let id = front?.session.databaseID ?? 0
+        let base = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
+        if id > 0, let base {
+            button.image = Self.badged(base, id: id, locked: front?.session.isLocked ?? false)
+            button.toolTip = tip
+        } else {
+            base?.isTemplate = true
+            button.image = base
+            button.toolTip = tip
+        }
         button.appearsDisabled = windows.isEmpty
     }
 
-    private var names: String { windows.map(\.session.displayName).joined(separator: ", ") }
+    private var names: String {
+        windows.map { ($0.session.databaseID > 0 ? "[\($0.session.databaseID)] " : "") + $0.session.displayName }.joined(separator: ", ")
+    }
+
+    /// Icon with the ID drawn over it (locked: red text, unlocked: accent), like upstream's colours.
+    static func badged(_ symbol: NSImage, id: Int, locked: Bool) -> NSImage {
+        let size = NSSize(width: 22, height: 18)
+        let img = NSImage(size: size, flipped: false) { r in
+            let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+            let sym = symbol.withSymbolConfiguration(cfg) ?? symbol
+            let tint = NSColor.labelColor.withAlphaComponent(0.55)
+            let tinted = NSImage(size: sym.size, flipped: false) { rr in
+                sym.draw(in: rr); tint.set(); rr.fill(using: .sourceAtop); return true
+            }
+            tinted.draw(in: NSRect(x: 0, y: (r.height - sym.size.height) / 2, width: sym.size.width, height: sym.size.height))
+            let text = "\(id)" as NSString
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10, weight: .heavy),
+                                                        .foregroundColor: locked ? NSColor.systemRed : NSColor.controlAccentColor]
+            let ts = text.size(withAttributes: attrs)
+            text.draw(at: NSPoint(x: r.width - ts.width, y: 0), withAttributes: attrs)
+            return true
+        }
+        img.isTemplate = false
+        return img
+    }
+
+    @objc func setDatabaseID(_ sender: NSMenuItem) {
+        guard let wc = sender.representedObject as? MainWindowController else { return }
+        DatabaseIDPrompt.run(for: wc.session)
+        refreshIcon()
+    }
 
     // MARK: Menu
 
@@ -82,7 +124,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.removeAllItems()
         for wc in windows {
             let s = wc.session
-            let header = NSMenuItem(title: s.displayName + (s.isReadOnly ? " [" + L("Read-only") + "]" : ""), action: #selector(showWindow(_:)), keyEquivalent: "")
+            let header = NSMenuItem(title: (s.databaseID > 0 ? "[\(s.databaseID)] " : "") + s.displayName + (s.isReadOnly ? " [" + L("Read-only") + "]" : ""), action: #selector(showWindow(_:)), keyEquivalent: "")
             header.target = self; header.representedObject = wc
             header.image = NSImage(systemSymbolName: s.isLocked ? "lock.fill" : "lock.open", accessibilityDescription: nil)
             menu.addItem(header)
@@ -96,6 +138,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 re.indentationLevel = 1
                 menu.addItem(re)
             }
+            let dbid = NSMenuItem(title: L("Set Database ID…"), action: #selector(setDatabaseID(_:)), keyEquivalent: "")
+            dbid.target = self; dbid.representedObject = wc; dbid.indentationLevel = 1
+            menu.addItem(dbid)
             let close = NSMenuItem(title: L("Close"), action: #selector(closeDatabase(_:)), keyEquivalent: "")
             close.target = self; close.representedObject = wc; close.indentationLevel = 1
             menu.addItem(close)
@@ -212,7 +257,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         front(wc); wc.reveal(e.uuid)
     }
     @objc private func copyPassword(_ sender: NSMenuItem) {
-        guard let (wc, e) = entry(sender) else { return }
+        guard let (wc, e) = entry(sender), MainWindowController.confirmPasswordCopy() else { return }
         copy(wc.session.db.resolvedPassword(e), sensitive: true, action: L("Password copied"), wc: wc, uuid: e.uuid)
     }
     @objc private func copyUsername(_ sender: NSMenuItem) {
@@ -275,4 +320,34 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
     @objc private func showAbout() { NSApp.activate(ignoringOtherApps: true); AboutPanel.show() }
     @objc private func quit() { NSApp.terminate(nil) }
+}
+
+
+/// Windows IDD_SETDBID: choose 0 (none) or a free number 1–99 for an open database.
+@MainActor
+enum DatabaseIDPrompt {
+    static func run(for s: DatabaseSession) {
+        let used = Set(AppController.shared.windows.map(\.session).filter { $0 !== s }.map(\.databaseID)).subtracting([0])
+        let a = NSAlert()
+        a.messageText = L("Set Database ID")
+        a.informativeText = L("Enter a number between 1 and 99 to show on the menu bar icon for this database, or 0 to remove it.")
+        let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 80, height: 24))
+        f.stringValue = "\(s.databaseID)"
+        a.accessoryView = f
+        a.addButton(withTitle: L("OK")); a.addButton(withTitle: L("Cancel"))
+        a.window.initialFirstResponder = f
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        guard let v = Int(f.stringValue.trimmingCharacters(in: .whitespaces)), (0...99).contains(v) else {
+            Alerts.error(L("Please enter a number between 0 and 99.")); return
+        }
+        if v != 0 && used.contains(v) {
+            Alerts.error(String(format: L("ID %d is already used by another open database."), v)); return
+        }
+        s.databaseID = v
+        StatusItemController.shared.update()
+    }
+}
+
+extension MainWindowController {
+    @objc func setDatabaseID(_ sender: Any?) { DatabaseIDPrompt.run(for: session) }
 }

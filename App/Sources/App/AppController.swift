@@ -4,6 +4,7 @@ import PasswordSafeCore
 
 extension UTType {
     static let passwordSafeDB = UTType(exportedAs: "org.pwsafe.psafe3", conformingTo: .data)
+    static let passwordSafeDB4 = UTType(exportedAs: "org.pwsafe.psafe4", conformingTo: .data)
 }
 
 @main
@@ -17,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillFinishLaunching(_ n: Notification) {
+        NSWindow.allowsAutomaticWindowTabbing = false   // no "Show Tab Bar" items
+        if let icon = NSImage(named: "AppIcon") { NSApp.applicationIconImage = icon }   // alerts use it even before LaunchServices catches up
         NSApp.mainMenu = MainMenu.build()
     }
 
@@ -78,7 +81,7 @@ final class AppController: NSObject {
 
     @objc func openDocument(_ sender: Any?) {
         let p = NSOpenPanel()
-        p.allowedContentTypes = [.passwordSafeDB, .data]
+        p.allowedContentTypes = [.passwordSafeDB, .passwordSafeDB4, .data]
         p.allowsMultipleSelection = false
         p.message = L("Open Password Database")
         guard p.runModal() == .OK, let u = p.url else { return }
@@ -103,6 +106,8 @@ final class AppController: NSObject {
     }
 
     private func finishOpen(url: URL, passphrase: String, readOnly: Bool, ignoreLock: Bool = false) {
+        // V4 (experimental) databases are always opened read-only; they can be converted to V3.
+        let readOnly = readOnly || (try? Data(contentsOf: url)).flatMap(DatabaseCodec.detect) == .v4
         do {
             let (doc, db) = try DatabaseDocument.open(url: url, passphrase: passphrase, readOnly: readOnly, ignoreLock: ignoreLock,
                                                       backupPolicy: AppPrefs.shared.backupPolicy)
@@ -160,6 +165,10 @@ final class AppController: NSObject {
 
     func addWindow(for s: DatabaseSession) {
         let wc = MainWindowController(session: s)
+        // Cascade from the frontmost database window instead of stacking exactly on top.
+        if let last = windows.last?.window, let w = wc.window, w.frame.origin == last.frame.origin {
+            w.setFrameTopLeftPoint(w.cascadeTopLeft(from: NSPoint(x: last.frame.minX, y: last.frame.maxY)))
+        }
         windows.append(wc)
         wc.showWindow(nil)
         if AppPrefs.shared.bool("FindToolBarActive") { wc.findBar.show() }

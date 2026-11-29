@@ -144,6 +144,7 @@ import PasswordSafeCore
     private static var savedAdvancedOn: [String: Bool] = [:]
 
     private enum Scope { case all, entry, group(String), filtered }
+    private static func isAll(_ s: Scope) -> Bool { if case .all = s { true } else { false } }
 
     private static func export(_ kind: ExportKind, session: DatabaseSession, window: NSWindow?, only: Set<UUID>?) {
         guard !session.isLocked else { NSSound.beep(); return }
@@ -180,7 +181,8 @@ import PasswordSafeCore
         let defaultURL: URL = switch kind {
         case .text: base.appendingPathExtension("txt")
         case .xml: base.appendingPathExtension("xml")
-        case .database: base.deletingLastPathComponent().appendingPathComponent(base.lastPathComponent + ".export").appendingPathExtension("psafe3")
+        case .database: base.deletingLastPathComponent().appendingPathComponent(base.lastPathComponent + ".export")
+            .appendingPathExtension(db.format == .v4 && !isAll(scope) ? "psafe4" : "psafe3")
         }
         let advKind: AdvancedExportKind = kind == .xml ? .xml : .text
         let saveKey: String = {
@@ -191,10 +193,14 @@ import PasswordSafeCore
             switch scope { case .group, .filtered: return kind == .database && DatabaseExport.hasFilters(db); default: return false }
         }()
 
+        // Export To › V3 from a V4 database is an export to a lower version:
+        // upstream's IDS_EXPORTWARNING first (DboxMain::OnExportVx).
+        if kind == .database, isAll(scope), db.format == .v4, !FormatExport.confirmLowerVersion() { return }
         present(window) { close in
             AnyView(ExportSheetView(kind: kind, scopeText: scopeText, defaultURL: defaultURL, showFilters: showFilters,
                                     initialAdvanced: savedAdvancedOn[saveKey] ?? false,
-                                    verify: { session.verify(passphrase: $0) }) { choice in
+                                    verify: { session.verify(passphrase: $0) },
+                                    fileExtension: kind == .database && db.format == .v4 && !isAll(scope) ? "psafe4" : "psafe3") { choice in
                 close()
                 guard let choice else { return }
                 if kind == .database {
@@ -310,12 +316,16 @@ import PasswordSafeCore
         if case .group(let g) = scope { prefix = g + "." }
         if case .filtered = scope { prefix = "" }
         let src = session.url?.lastPathComponent ?? ""
-        var r = DatabaseExport.subset(of: db, entries: entries, sourceFileName: src, emptyGroupPrefix: prefix,
-                                      includeFilters: choice.includeFilters)
+        // A V4 database's attachments are separate records; for the subset they
+        // travel in the entries (as V3 stores them) and become records again.
+        let v4 = db.format == .v4
+        var r = DatabaseExport.subset(of: v4 ? db.converted(to: .v3) : db, entries: v4 ? entries.map(db.withEmbeddedAttachment) : entries,
+                                      sourceFileName: src, emptyGroupPrefix: prefix, includeFilters: choice.includeFilters)
+        if v4 { r.database = r.database.converted(to: .v4) }
         if case .all = scope {
             // Export To › V3: the whole database, under the new master password
-            // (upstream's whole-database export keeps the current one).
-            r = DatabaseExport.Result(database: db, addedBases: [], exported: entries)
+            // (upstream's whole-database export keeps the current one), as V3.
+            r = DatabaseExport.Result(database: db.converted(to: .v3), addedBases: [], exported: entries)
         }
         var rpt = ImpExpReport()
         rpt.start("Export DB", database: dbPath(session))

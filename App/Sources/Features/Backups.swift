@@ -41,7 +41,7 @@ enum BackupsPanel {
             guard case .ok(let pass, _) = r else { return }
             do {
                 // Verify by decrypting before touching the database.
-                _ = try PWSV3File.read(try Data(contentsOf: backup), passphrase: pass)
+                _ = try PasswordDatabase.read(try Data(contentsOf: backup), passphrase: pass)
             } catch PWSError.wrongPassphrase {
                 Alerts.error(L("Incorrect master password."))
                 askPasswordAndRestore(backup, owner: owner)

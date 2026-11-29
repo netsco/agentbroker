@@ -96,6 +96,10 @@ public final class DatabaseDocument: @unchecked Sendable {
     public private(set) var readOnly: Bool
     public private(set) var signature: FileSignature?
     private var passphrase: String
+    /// For a V4 file with several master passwords: its key blocks, kept so a
+    /// save doesn't lock the other passwords out. (With one key block, each
+    /// save makes fresh keys, as upstream does.)
+    private var keyBlocks = PWSV4KeyBlocks()
     private var lock: LockFile?
     private let queue = DispatchQueue(label: "pwsafe.store")
 
@@ -110,15 +114,16 @@ public final class DatabaseDocument: @unchecked Sendable {
         let url = canonical(url)
         let data: Data
         do { data = try Data(contentsOf: url) } catch { throw PWSError.io("Couldn't read \(url.lastPathComponent): \(error.localizedDescription)") }
-        let file = try PWSV3File.read(data, passphrase: passphrase)
+        let (db, kbs) = try DatabaseCodec.decode(data, passphrase: passphrase)
         let modified = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? Date()
         let doc = DatabaseDocument(url: url, passphrase: passphrase, readOnly: readOnly)
         doc.backupPolicy = backupPolicy
+        doc.keyBlocks = kbs.count > 1 ? kbs : PWSV4KeyBlocks()
         doc.signature = FileSignature(data: data, modified: modified)
         if !readOnly {
             doc.lock = try LockFile.acquire(for: url, force: ignoreLock)
         }
-        return (doc, PasswordDatabase(file: file))
+        return (doc, db)
     }
 
     /// Creates a new database file. Fails if `url` already exists unless `overwrite`.
@@ -162,7 +167,20 @@ public final class DatabaseDocument: @unchecked Sendable {
 
     public func verifyPassphrase(_ p: String) -> Bool { p == passphrase }
 
-    public func changePassphrase(_ p: String) { passphrase = p }
+    public func changePassphrase(_ p: String) {
+        if !keyBlocks.isEmpty && !keyBlocks.changePassphrase(old: passphrase, new: p) { keyBlocks = PWSV4KeyBlocks() }
+        passphrase = p
+    }
+
+    /// Number of master passwords (V4 key blocks) the file on disk has.
+    public var masterPasswordCount: Int { max(keyBlocks.count, 1) }
+
+    /// Decrypts the file on disk again (e.g. to unlock), whatever its format.
+    public func reload(passphrase p: String) throws -> PasswordDatabase {
+        let data: Data
+        do { data = try Data(contentsOf: url) } catch { throw PWSError.io("Couldn't read \(url.lastPathComponent): \(error.localizedDescription)") }
+        return try DatabaseCodec.decode(data, passphrase: p).0
+    }
 
     /// True if the file on disk no longer matches what was loaded/saved.
     public func changedOnDisk() -> Bool {
@@ -180,9 +198,9 @@ public final class DatabaseDocument: @unchecked Sendable {
             guard !readOnly else { throw PWSError.io("The database is open read-only.") }
             if !force && changedOnDisk() { throw PWSError.fileChangedOnDisk }
 
-            let file = db.fileForSaving()
+            let file = DatabaseCodec.file(for: db, keyBlocks: keyBlocks)
             let data = try file.write(passphrase: passphrase)
-            try Self.verify(data, matches: file, passphrase: passphrase)
+            try DatabaseCodec.verify(data, matches: file, passphrase: passphrase)
 
             let dir = url.deletingLastPathComponent()
             let tmp = dir.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString.prefix(8)).tmp")
@@ -195,7 +213,7 @@ public final class DatabaseDocument: @unchecked Sendable {
                 guard let back = try? Data(contentsOf: tmp), back == data else {
                     throw PWSError.verificationFailed("temp file read back differently from what was written")
                 }
-                try Self.verify(back, matches: file, passphrase: passphrase)
+                try DatabaseCodec.verify(back, matches: file, passphrase: passphrase)
 
                 let backupURL = try backUpCurrentFile()
 
@@ -231,10 +249,10 @@ public final class DatabaseDocument: @unchecked Sendable {
 
     /// Writes a copy elsewhere (Export / Save a copy) without switching files.
     public func writeCopy(_ db: PasswordDatabase, to dest: URL, passphrase p: String? = nil) throws {
-        let file = db.fileForSaving()
         let pass = p ?? passphrase
+        let file = DatabaseCodec.file(for: db, keyBlocks: p == nil ? keyBlocks : PWSV4KeyBlocks())
         let data = try file.write(passphrase: pass)
-        try Self.verify(data, matches: file, passphrase: pass)
+        try DatabaseCodec.verify(data, matches: file, passphrase: pass)
         let tmp = dest.deletingLastPathComponent().appendingPathComponent(".\(dest.lastPathComponent).\(UUID().uuidString.prefix(8)).tmp")
         try Self.writeDurably(data, to: tmp, mode: 0o600)
         guard rename(tmp.path, dest.path) == 0 else { unlink(tmp.path); throw PWSError.io(String(cString: strerror(errno))) }
@@ -242,13 +260,7 @@ public final class DatabaseDocument: @unchecked Sendable {
     }
 
     static func verify(_ data: Data, matches file: PWSV3File, passphrase: String) throws(PWSError) {
-        let back: PWSV3File
-        do { back = try PWSV3File.read(data, passphrase: passphrase) } catch {
-            throw .verificationFailed("couldn't decrypt: \(error.localizedDescription)")
-        }
-        let expected = file.normalisedForWriting()
-        guard back.header == expected.header else { throw .verificationFailed("header mismatch") }
-        guard back.records == expected.records else { throw .verificationFailed("record mismatch") }
+        try DatabaseCodec.verify(data, matches: .v3(file), passphrase: passphrase)
     }
 
     static func writeDurably(_ data: Data, to url: URL, mode: mode_t) throws {
@@ -445,8 +457,7 @@ public final class DatabaseDocument: @unchecked Sendable {
     /// decrypt with `passphrase` (which becomes this document's passphrase).
     public func restore(_ backup: URL, passphrase p: String) throws -> PasswordDatabase {
         let data = try Data(contentsOf: backup)
-        let file = try PWSV3File.read(data, passphrase: p)
-        let db = PasswordDatabase(file: file)
+        let (db, kbs) = try DatabaseCodec.decode(data, passphrase: p)
         try queue.sync {
             let dir = url.deletingLastPathComponent()
             let tmp = dir.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString.prefix(8)).tmp")
@@ -458,6 +469,7 @@ public final class DatabaseDocument: @unchecked Sendable {
             Self.fsyncDirectory(dir)
             signature = FileSignature.of(url)
             passphrase = p
+            keyBlocks = kbs.count > 1 ? kbs : PWSV4KeyBlocks()
         }
         return db
     }

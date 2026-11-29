@@ -165,13 +165,34 @@ struct FindOptionsView: View {
     ]
 
     @State private var selected: Set<UInt8>
+    @State private var useSubset: Bool
+    @State private var subField: UInt8
+    @State private var subRule: MatchRule
+    @State private var subText: String
+    @State private var subCase: Bool
     let done: (FindOptions?) -> Void
 
     init(options: FindOptions, done: @escaping (FindOptions?) -> Void) {
         var s = options.fields
         if options.includePassword { s.insert(Self.passwordTag) } else { s.remove(Self.passwordTag) }
         _selected = State(initialValue: s)
+        _useSubset = State(initialValue: options.subset != nil)
+        _subField = State(initialValue: options.subset?.field ?? FieldType.group)
+        _subRule = State(initialValue: options.subset?.rule ?? .contains)
+        _subText = State(initialValue: options.subset?.text ?? "")
+        _subCase = State(initialValue: options.subset?.caseSensitive ?? false)
         self.done = done
+    }
+
+    static func subsetFieldName(_ f: UInt8) -> String {
+        switch f {
+        case FieldType.group: L("Group")
+        case FieldType.title: L("Title")
+        case FieldType.user: L("Username")
+        case FieldType.url: L("URL")
+        case FieldType.notes: L("Notes")
+        default: L("Group/Title")
+        }
     }
 
     var available: [(UInt8, String)] { Self.fields.filter { !selected.contains($0.0) }.sorted { $0.1 < $1.1 } }
@@ -182,6 +203,22 @@ struct FindOptionsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(L("Advanced Find Options")).font(.headline)
+            GroupBox {
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(L("Restrict to a subset of entries:"), isOn: $useSubset)
+                    HStack {
+                        Text(L("Where"))
+                        Picker("", selection: $subField) {
+                            ForEach(EntrySubset.fields, id: \.self) { Text(Self.subsetFieldName($0)).tag($0) }
+                        }.labelsHidden().frame(width: 130)
+                        Picker("", selection: $subRule) {
+                            ForEach(MatchRule.allCases, id: \.self) { Text(L($0.englishName)).tag($0) }
+                        }.labelsHidden().frame(width: 170)
+                        TextField("", text: $subText)
+                    }.disabled(!useSubset)
+                    Toggle(L("Case sensitive"), isOn: $subCase).disabled(!useSubset)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading) {
                     Text(L("Available Fields:"))
@@ -205,7 +242,9 @@ struct FindOptionsView: View {
                 Button(L("Cancel")) { done(nil) }.keyboardShortcut(.cancelAction)
                 Button(L("OK")) {
                     guard !selected.isEmpty else { EditorAlerts.message(L("No fields selected for searching!")); return }
+                    if useSubset && subText.isEmpty { EditorAlerts.message(L("Please enter the text to restrict the subset of entries.")); return }
                     var o = FindOptions()
+                    o.subset = useSubset ? EntrySubset(field: subField, rule: subRule, text: subText, caseSensitive: subCase) : nil
                     o.includePassword = selected.contains(Self.passwordTag)
                     o.fields = selected.subtracting([Self.passwordTag])
                     done(o)

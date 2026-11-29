@@ -5,11 +5,18 @@
 //   pwsoracle dump   <file.psafe3> <passphrase>
 //   pwsoracle create <out.psafe3>  <passphrase> <input.json>
 //   pwsoracle totp   <file.psafe3> <passphrase> <entry-uuid> <unix-time>
+//   pwsoracle create <out.psafe4>  <passphrase> <input.json> --v4
+//   pwsoracle exportv12 <db> <passphrase> <out.dat> 1|2
+//
+// dump reads whatever format the file is (PWScore::ReadFile detects it). For a
+// file other than V3 it adds "format" and, for V4, the attachments.
 //
 // See ../README.md for the JSON contract.
 
 #include "core/PWScore.h"
 #include "core/ItemData.h"
+#include "core/ItemAtt.h"
+#include "core/crypto/sha256.h"
 #include "core/Command.h"
 #include "core/PWSprefs.h"
 #include "core/PWSrand.h"
@@ -21,6 +28,8 @@
 #include "core/Report.h"
 #include "core/core.h"
 #include "core/crypto/totp.h"
+#include "core/crypto/hmac.h"
+#include "core/crypto/sha1.h"
 #include "core/crypto/RFC4648_Base32Decoder.h"
 #include "os/UUID.h"
 
@@ -33,6 +42,7 @@
 #include <cstring>
 #include <fstream>
 #include <ftw.h>
+#include <iomanip>
 #include <iostream>
 #include <map>
 #include <sstream>
@@ -209,10 +219,96 @@ void PrintJSON(const json &j)
 // the oracle reports what is in the file. Note that ReadFile itself still
 // replaces null/duplicate entry UUIDs (status becomes
 // OK_WITH_VALIDATION_ERRORS) and raises hash iterations below the minimum.
+// ---------------------------------------------------------------------------
+// YubiKey (software key). With --yubi-secret HEX, every passphrase given on
+// the command line is turned into the passkey upstream would get from a
+// YubiKey whose slot 2 holds that 20-byte secret, and `create` also stores
+// the secret in the header (HDR_YUBI_SK), as YubiCfgDlg does.
+//
+// The challenge is built by a literal copy of the non-"old" branch of
+// src/ui/wxWidgets/YubiMixin.cpp PerformChallengeResponse (this oracle is a
+// Unix build, so TCHAR is a 32-bit wchar_t). PWYubi::RequestHMacSHA1 then
+// hands (chalBuf, chalLength) to ykcore's yk_write_to_key, which copies it
+// into a zeroed 64-byte frame payload; the key, programmed with HMAC_LT64,
+// drops trailing bytes equal to the last payload byte and returns
+// HMAC-SHA1(secret, message). That device step is the only mocked part.
+// Bin2Hex is copied from YubiMixin.
+
+std::vector<unsigned char> g_yubiSecret; // empty = no YubiKey
+
+enum { YK_SHA1_MAX_BLOCK_SIZE = 64, YK_RESPLEN = 20 };
+
+void MockYubiHMacSHA1(const unsigned char *challenge, unsigned int len, unsigned char resp[YK_RESPLEN])
+{
+  unsigned char payload[YK_SHA1_MAX_BLOCK_SIZE];
+  memset(payload, 0, sizeof(payload));
+  memcpy(payload, challenge, len);
+  unsigned int n = YK_SHA1_MAX_BLOCK_SIZE;
+  const unsigned char last = payload[YK_SHA1_MAX_BLOCK_SIZE - 1];
+  while (n > 0 && payload[n - 1] == last) n--;
+  HMAC<SHA1, SHA1::HASHLEN, SHA1::BLOCKSIZE> hmac(g_yubiSecret.data(), static_cast<unsigned long>(g_yubiSecret.size()));
+  hmac.Update(payload, n);
+  hmac.Final(resp);
+}
+
+StringX YubiBin2Hex(const unsigned char *buf, int len)
+{
+  std::wostringstream os;
+  os << std::setw(2);
+  os << std::setfill(L'0');
+  for (int i = 0; i < len; i++) {
+    os << std::hex << std::setw(2) << int(buf[i]);
+  }
+  return StringX(os.str().c_str());
+}
+
+StringX YubiPasskey(const StringX &challenge, std::string *chalHex = nullptr)
+{
+  BYTE chalBuf[YK_SHA1_MAX_BLOCK_SIZE];
+  memset(chalBuf, 0, YK_SHA1_MAX_BLOCK_SIZE);
+  BYTE chalLength;
+  { // emulate Windows challenge
+    chalLength = BYTE(challenge.length() * 2);
+    if (chalLength > YK_SHA1_MAX_BLOCK_SIZE)
+      chalLength = YK_SHA1_MAX_BLOCK_SIZE;
+    const BYTE *b = reinterpret_cast<const BYTE *>(challenge.c_str());
+    for (BYTE i = 0; i < chalLength; i+=2, b+=sizeof(TCHAR)) {
+      chalBuf[i] = *b; chalBuf[i+1] = *(b+1);
+    }
+  }
+  if (chalHex) {
+    std::ostringstream os;
+    for (int i = 0; i < chalLength; i++) os << std::hex << std::setw(2) << std::setfill('0') << int(chalBuf[i]);
+    *chalHex = os.str();
+  }
+  unsigned char hmac[YK_RESPLEN];
+  MockYubiHMacSHA1(chalBuf, chalLength, hmac);
+  // The returned hash is the passkey
+  return YubiBin2Hex(hmac, YK_RESPLEN);
+}
+
+std::vector<unsigned char> ParseHexBytes(const std::string &h)
+{
+  if (h.size() % 2) throw std::runtime_error("odd-length hex");
+  std::vector<unsigned char> out;
+  for (size_t i = 0; i < h.size(); i += 2) out.push_back(static_cast<unsigned char>(std::stoul(h.substr(i, 2), nullptr, 16)));
+  return out;
+}
+
+// The passkey to use for a command-line passphrase.
+StringX PK(const std::string &pass) { return g_yubiSecret.empty() ? SX(pass) : YubiPasskey(SX(pass)); }
+
+std::string HexBytes(const unsigned char *p, size_t n)
+{
+  std::ostringstream os;
+  for (size_t i = 0; i < n; i++) os << std::hex << std::setw(2) << std::setfill('0') << int(p[i]);
+  return os.str();
+}
+
 int OpenDB(PWScore &core, const std::string &path, const std::string &pass)
 {
   core.SetReadOnly(true);
-  return core.ReadFile(SX(path), SX(pass), false);
+  return core.ReadFile(SX(path), PK(pass), false);
 }
 
 time_t T(const CItemData &ci, int which) { time_t t = 0; ci.GetAnyTimeField(which, t); return t; }
@@ -254,7 +350,45 @@ json EntryToJSON(const CItemData &ci)
   if (ci.IsDependent())
     e["baseUUID"] = Hex(ci.GetBaseUUID());
   e["unknownFieldCount"] = ci.NumberUnknownFields();
+  if (ci.HasAttRef())
+    e["attRef"] = Hex(ci.GetAttUUID());
   return e;
+}
+
+json AttToJSON(const CItemAtt &att)
+{
+  json a;
+  a["uuid"] = Hex(att.GetUUID());
+  a["title"] = U8(att.GetTitle());
+  a["mediaType"] = U8(att.GetMediaType());
+  a["fileName"] = U8(att.GetFileName());
+  a["filePath"] = U8(att.GetFilePath());
+  time_t t = 0;
+  a["ctime"] = static_cast<int64_t>(att.GetCTime(t));
+  t = 0; a["fileCTime"] = static_cast<int64_t>(att.GetFileCTime(t));
+  t = 0; a["fileMTime"] = static_cast<int64_t>(att.GetFileMTime(t));
+  t = 0; a["fileATime"] = static_cast<int64_t>(att.GetFileATime(t));
+  const size_t len = att.GetContentLength();
+  std::vector<unsigned char> buf(att.GetContentSize() + 16);
+  if (len > 0) att.GetContent(buf.data(), buf.size());
+  unsigned char digest[SHA256::HASHLEN];
+  SHA256 h;
+  h.Update(buf.data(), len);
+  h.Final(digest);
+  a["size"] = len;
+  a["sha256"] = HexBytes(digest, sizeof(digest));
+  return a;
+}
+
+std::string FormatName(PWSfile::VERSION v)
+{
+  switch (v) {
+    case PWSfile::V17: return "V1";
+    case PWSfile::V20: return "V2";
+    case PWSfile::V30: return "V3";
+    case PWSfile::V40: return "V4";
+    default: return "unknown";
+  }
 }
 
 int CmdDump(const std::string &file, const std::string &pass)
@@ -281,6 +415,7 @@ int CmdDump(const std::string &file, const std::string &pass)
     hdr["lastSavedOn"] = U8(h.m_lastsavedon);
     hdr["whenLastSaved"] = static_cast<int64_t>(h.m_whenlastsaved);
     hdr["hashIterations"] = core.GetHashIters();
+    if (core.GetYubiSK() != nullptr) hdr["yubiSK"] = HexBytes(core.GetYubiSK(), PWSfileHeader::YUBI_SK_LEN);
     out["header"] = hdr;
 
     std::vector<const CItemData *> items;
@@ -295,6 +430,24 @@ int CmdDump(const std::string &file, const std::string &pass)
     json entries = json::array();
     for (const CItemData *ci : items) entries.push_back(EntryToJSON(*ci));
     out["entries"] = entries;
+
+    // Not V3: say which format, and list V4 attachments. PWScore has no
+    // public iterator over its attachments, so they're found through the
+    // entries' ATTREFs; "attachmentCount" also counts unreferenced ones.
+    const PWSfile::VERSION ver = core.GetReadFileVersion();
+    if (ver != PWSfile::V30) {
+      out["format"] = FormatName(ver);
+      if (ver == PWSfile::V40) {
+        std::map<std::string, json> atts;
+        for (const CItemData *ci : items)
+          if (ci->HasAttRef() && core.HasAtt(ci->GetAttUUID()))
+            atts[Hex(ci->GetAttUUID())] = AttToJSON(core.GetAtt(ci->GetAttUUID()));
+        json arr = json::array();
+        for (auto &a : atts) arr.push_back(a.second);
+        out["attachments"] = arr;
+        out["attachmentCount"] = core.GetNumAtts();
+      }
+    }
   }
   PrintJSON(out);
   // OK_WITH_VALIDATION_ERRORS still dumps header and entries, but exits 1.
@@ -377,7 +530,31 @@ CItemData EntryFromJSON(const json &e)
   return ci;
 }
 
-int CmdCreate(const std::string &file, const std::string &pass, const std::string &jsonPath)
+// An entry's "attachment" object (create --v4 only).
+CItemAtt AttFromJSON(const json &a)
+{
+  CItemAtt att;
+  if (Has(a, "uuid")) att.SetUUID(ParseUUID(GetStr(a, "uuid")));
+  else att.CreateUUID();
+  if (!GetStr(a, "title").empty()) att.SetTitle(SX(GetStr(a, "title")));
+  if (!GetStr(a, "mediaType").empty()) att.SetMediaType(SX(GetStr(a, "mediaType")));
+  if (!GetStr(a, "fileName").empty()) att.SetFileName(SX(GetStr(a, "fileName")));
+  if (!GetStr(a, "filePath").empty()) att.SetFilePath(SX(GetStr(a, "filePath")));
+  if (Has(a, "ctime") && GetInt(a, "ctime") != 0) att.SetCTime(static_cast<time_t>(GetInt(a, "ctime")));
+  if (Has(a, "fileCTime") && GetInt(a, "fileCTime") != 0) att.SetFileCTime(static_cast<time_t>(GetInt(a, "fileCTime")));
+  if (Has(a, "fileMTime") && GetInt(a, "fileMTime") != 0) att.SetFileMTime(static_cast<time_t>(GetInt(a, "fileMTime")));
+  if (Has(a, "fileATime") && GetInt(a, "fileATime") != 0) att.SetFileATime(static_cast<time_t>(GetInt(a, "fileATime")));
+  std::vector<unsigned char> content;
+  if (Has(a, "contentText")) { const std::string t = GetStr(a, "contentText"); content.assign(t.begin(), t.end()); }
+  if (Has(a, "contentLength")) { // bytes i % 251
+    const int64_t n = GetInt(a, "contentLength");
+    for (int64_t i = 0; i < n; i++) content.push_back(static_cast<unsigned char>(i % 251));
+  }
+  if (!content.empty()) att.SetContent(content.data(), content.size());
+  return att;
+}
+
+int CmdCreate(const std::string &file, const std::string &pass, const std::string &jsonPath, bool v4 = false)
 {
   std::ifstream in(jsonPath, std::ios::binary);
   if (!in) { std::cerr << "cannot read " << jsonPath << std::endl; return 2; }
@@ -388,7 +565,9 @@ int CmdCreate(const std::string &file, const std::string &pass, const std::strin
       MAKELONG(PWSversion::GetInstance()->GetMinor(), PWSversion::GetInstance()->GetMajor()),
       MAKELONG(0, PWSversion::GetInstance()->GetBuild()));
   core.SetCurFile(SX(file));
-  core.NewFile(SX(pass));
+  core.NewFile(PK(pass));
+  if (!g_yubiSecret.empty() && !core.SetYubiSK(g_yubiSecret.data(), g_yubiSecret.size()))
+    throw std::runtime_error("--yubi-secret must be 20 bytes");
 
   const json hdr = j.value("header", json::object());
   if (Has(hdr, "fileUUID")) core.SetFileUUID(ParseUUID(GetStr(hdr, "fileUUID")));
@@ -417,6 +596,10 @@ int CmdCreate(const std::string &file, const std::string &pass, const std::strin
       if (!Has(e, "baseUUID")) throw std::runtime_error(et + " entry needs baseUUID");
       if (et == "alias") ci.SetAlias(); else ci.SetShortcut();
       dependents.emplace_back(ci, ParseUUID(GetStr(e, "baseUUID")));
+    } else if (v4 && Has(e, "attachment")) {
+      const CItemAtt att = AttFromJSON(e["attachment"]);
+      ci.SetAttUUID(att.GetUUID());
+      pmulti->Add(AddEntryCommand::Create(&core, ci, CUUID::NullUUID(), &att));
     } else {
       pmulti->Add(AddEntryCommand::Create(&core, ci));
     }
@@ -425,11 +608,12 @@ int CmdCreate(const std::string &file, const std::string &pass, const std::strin
     pmulti->Add(AddEntryCommand::Create(&core, d.first, d.second));
   core.Execute(pmulti);
 
-  const int status = core.WriteFile(SX(file), PWSfile::V30);
+  const int status = core.WriteFile(SX(file), v4 ? PWSfile::V40 : PWSfile::V30);
   json out;
   out["status"] = status;
   out["statusName"] = StatusName(status);
   out["entriesWritten"] = core.GetNumEntries();
+  if (v4) out["attachmentsWritten"] = core.GetNumAtts();
   PrintJSON(out);
   return status == PWScore::SUCCESS ? 0 : 1;
 }
@@ -511,10 +695,11 @@ int CmdResave(const std::string &path, const std::string &pass)
 {
   PWScore core;
   core.SetReadOnly(false);
-  int status = core.ReadFile(SX(path), SX(pass), false);
+  int status = core.ReadFile(SX(path), PK(pass), false);
   if (status == PWScore::SUCCESS || status == PWScore::OK_WITH_VALIDATION_ERRORS) {
-    core.SetPassKey(SX(pass));
-    status = core.WriteFile(SX(path), PWSfile::V30);
+    core.SetPassKey(PK(pass));
+    // A V4 file is written back as V4 (anything else as V3, as before).
+    status = core.WriteFile(SX(path), core.GetReadFileVersion() == PWSfile::V40 ? PWSfile::V40 : PWSfile::V30);
   }
   json out;
   out["status"] = status;
@@ -706,16 +891,46 @@ int CmdImportKeePass(bool csv, int argc, char **argv)
   return FinishImport(core, argv[2], st, pcmd, rpt, out);
 }
 
+int CmdYubiPass(const std::string &pass)
+{
+  json out;
+  std::string chal;
+  out["passkey"] = U8(YubiPasskey(SX(pass), &chal));
+  out["challenge"] = chal;
+  PrintJSON(out);
+  return 0;
+}
+
+// File > Export To > V1.x / V2 (DboxMain::OnExportVx): PWScore::WriteFile in
+// the old format, with the database's own passphrase.
+int CmdExportV12(const std::string &db, const std::string &pass, const std::string &out, const std::string &which)
+{
+  PWScore core;
+  int status = OpenDB(core, db, pass);
+  if (status == PWScore::SUCCESS || status == PWScore::OK_WITH_VALIDATION_ERRORS) {
+    core.SetPassKey(SX(pass));
+    status = core.WriteFile(SX(out), which == "1" ? PWSfile::V17 : PWSfile::V20, false);
+  }
+  json j;
+  j["status"] = status;
+  j["statusName"] = StatusName(status);
+  PrintJSON(j);
+  return status == PWScore::SUCCESS ? 0 : 1;
+}
+
 void Usage(const char *argv0)
 {
   std::cerr << "usage:\n"
             << "  " << argv0 << " dump   <file.psafe3> <passphrase>\n"
-            << "  " << argv0 << " create <out.psafe3> <passphrase> <input.json>\n"
+            << "  " << argv0 << " create <out.psafe3> <passphrase> <input.json> [--v4]\n"
+            << "  " << argv0 << " exportv12 <db> <passphrase> <out.dat> 1|2\n"
             << "  " << argv0 << " totp   <file.psafe3> <passphrase> <entry-uuid> <unix-time>\n"
             << "  " << argv0 << " exporttext|exportxml <db> <pass> <out> [delim] [fields] [object function text]\n"
             << "  " << argv0 << " importtext <out.psafe3> <pass> <in> [sep] [delim] [prefix] [pwonly] [base]\n"
             << "  " << argv0 << " importxml  <out.psafe3> <pass> <in> [prefix] [pwonly] [base]\n"
-            << "  " << argv0 << " importkpcsv|importkptxt <out.psafe3> <pass> <in> [base]\n";
+            << "  " << argv0 << " importkpcsv|importkptxt <out.psafe3> <pass> <in> [base]\n"
+            << "  " << argv0 << " yubipass <passphrase> --yubi-secret HEX\n"
+            << "  dump, create, resave and totp take --yubi-secret HEX (20 bytes): software YubiKey\n";
 }
 
 } // namespace
@@ -729,9 +944,21 @@ int main(int argc, char **argv)
   SetupPrefsDir();
   int rc = 2;
   try {
+    // --yubi-secret HEX may appear anywhere; remove it before dispatching.
+    for (int i = 1; i + 1 < argc; i++) {
+      if (std::string(argv[i]) == "--yubi-secret") {
+        g_yubiSecret = ParseHexBytes(argv[i + 1]);
+        if (g_yubiSecret.size() != PWSfileHeader::YUBI_SK_LEN) throw std::runtime_error("--yubi-secret must be 20 bytes");
+        for (int j = i; j + 2 <= argc; j++) argv[j] = argv[j + 2];
+        argc -= 2;
+        break;
+      }
+    }
     const std::string cmd = argv[1];
     if (cmd == "dump" && argc == 4) rc = CmdDump(argv[2], argv[3]);
     else if (cmd == "create" && argc == 5) rc = CmdCreate(argv[2], argv[3], argv[4]);
+    else if (cmd == "create" && argc == 6 && std::string(argv[5]) == "--v4") rc = CmdCreate(argv[2], argv[3], argv[4], true);
+    else if (cmd == "exportv12" && argc == 6) rc = CmdExportV12(argv[2], argv[3], argv[4], argv[5]);
     else if (cmd == "resave" && argc == 4) rc = CmdResave(argv[2], argv[3]);
     else if (cmd == "totp" && argc == 6) rc = CmdTotp(argv[2], argv[3], argv[4], argv[5]);
     else if ((cmd == "exporttext" || cmd == "exportxml") && argc >= 5 && argc <= 10)
@@ -740,6 +967,7 @@ int main(int argc, char **argv)
     else if (cmd == "importxml" && argc >= 5 && argc <= 8) rc = CmdImportXML(argc, argv);
     else if ((cmd == "importkpcsv" || cmd == "importkptxt") && argc >= 5 && argc <= 6)
       rc = CmdImportKeePass(cmd == "importkpcsv", argc, argv);
+    else if (cmd == "yubipass" && argc == 3 && !g_yubiSecret.empty()) rc = CmdYubiPass(argv[2]);
     else Usage(argv[0]);
   } catch (const std::exception &e) {
     json out;

@@ -101,7 +101,8 @@ Windows version: the same screens, settings and behaviour, in native Mac control
 - **Preferences:** database-stored preferences (`HDR_NDPREFS`) use upstream's encoding and preference numbering. Application preferences use upstream's names, stored in macOS user defaults.
 - **Lock files:** `foo.psafe3` is locked with `foo.plk`, holding `user@host:pid`, as upstream does. A lock from a dead process on the same Mac is cleared automatically.
 - **Backups:** upstream's `.ibak` naming (`name_001.ibak`, `name_YYYYMMDD_HHMMSS.ibak`).
-- **Not supported yet:** V4 (experimental upstream), V1/V2 export and YubiKey.
+- **YubiKey:** HMAC-SHA1 challenge-response (slot 2), byte-compatible with upstream (cross-checked); the hardware path is implemented but hasn't yet been tested on a real key.
+- **V4** (experimental upstream format, `.psafe4`): opened **read-only**, with *File › Convert to V3…* (writes a verified V3 copy, attachments kept, V4 file untouched). Export To › V4 (experimental) is available for parity. Reading and writing are cross-checked against upstream. **V1/V2:** export (and read), cross-checked.
 
 ---
 
@@ -154,9 +155,14 @@ How it works:
 - It publishes only usernames and websites to macOS, never passwords, so they can appear as suggestions.
 - When you pick a login, the extension asks for the master password, or Touch ID if enabled, decrypts the copy, and fills it in. Nothing decrypted is cached.
 
-Every fill, cancellation and failed unlock is recorded in the same **access log** as
-AI-agent requests (site, entry, how it was unlocked; never the password), viewable in
-Manage › AI Agent Access….
+When the app is running with the AutoFill database unlocked, the extension doesn't
+decrypt anything itself: it asks the app over the same request bridge the AI agents use.
+You pick a login and **approve that single fill in the app's prompt** (website, entry,
+Touch ID or password), and the app records it in the shared **access log**. If the app
+isn't running or the database is locked, the extension falls back to unlocking its
+encrypted copy itself (master password or Touch ID), and logs the fill, cancellation or
+failed unlock to the same log. Either way, every fill appears in Manage › AI Agent Access…
+with source "AutoFill" (site, entry, how it was approved; never the password).
 
 AutoFill needs the app signed with an Apple Developer team; see [Signing](#signing-autofill-touch-id).
 

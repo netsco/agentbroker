@@ -318,9 +318,8 @@ struct AEAdditionalTab: View {
                     AERow(label: L("Double-Click Action:")) { dcaPicker(\.doubleClickAction, pref: "DoubleClickAction").disabled(ro) }
                     AERow(label: L("Shift Double-Click Action:")) { dcaPicker(\.shiftDoubleClickAction, pref: "ShiftDoubleClickAction").disabled(ro) }
                     AERow(label: L("Keyboard Shortcut:")) {
-                        HStack {
-                            Text(m.edits.keyboardShortcut == 0 ? L("None") : EditorText.shortcut(m.edits.keyboardShortcut))
-                            Button(L("Clear")) { m.edits.keyboardShortcut = 0 }.disabled(ro || m.edits.keyboardShortcut == 0)
+                        EntryShortcutRecorder(value: $m.edits.keyboardShortcut, disabled: ro) { v in
+                            m.session.db.entries.first { $0.keyboardShortcut == v && $0.uuid != m.original.uuid }?.title
                         }
                     }
                 }
@@ -420,13 +419,15 @@ struct AEDatesTab: View {
                     HStack {
                         AERadio(title: L("In"), value: .inDays, selection: $m.expiryHow) { m.recomputeExpiry() }.frame(width: 60, alignment: .leading)
                         let days = Binding(get: { m.expiryDays }, set: { if $0 != m.expiryDays { m.expiryDays = $0; m.recomputeExpiry() } })
-                        TextField("", value: days, format: .number).frame(width: 60)
-                        Stepper("", value: days, in: 1...(m.recurring ? 3650 : 18250)).labelsHidden()
-                        Text(L("days"))
-                        Toggle(L("Recurring"), isOn: Binding(get: { m.recurring }, set: { if $0 != m.recurring { m.recurring = $0; m.recomputeExpiry() } }))
-                            .padding(.leading, 20)
+                        Group {
+                            TextField("", value: days, format: .number).frame(width: 60)
+                            Stepper("", value: days, in: 1...(m.recurring ? 3650 : 18250)).labelsHidden()
+                            Text(L("days"))
+                            Toggle(L("Recurring"), isOn: Binding(get: { m.recurring }, set: { if $0 != m.recurring { m.recurring = $0; m.recomputeExpiry() } }))
+                                .padding(.leading, 20)
+                        }
+                        .disabled(m.expiryHow != .inDays)   // the "In" radio itself must stay enabled
                     }
-                    .disabled(m.expiryHow != .inDays)
                     AERadio(title: L("Never"), value: .never, selection: $m.expiryHow) { m.recomputeExpiry() }
                     HStack {
                         Text(L("Original Value:")).foregroundStyle(.secondary)
@@ -524,6 +525,9 @@ struct AEAttachmentTab: View {
             }
             .frame(maxWidth: .infinity, minHeight: 200, maxHeight: 230)
             .background(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { viewAttachment() }
+            .help(att == nil ? "" : L("View Attachment"))
             Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
                 AERow(label: L("Name:")) {
                     TextField("", text: Binding(get: { att?.title ?? "" }, set: { if m.edits.attachment != nil { m.edits.attachment!.title = $0 } }))
@@ -542,7 +546,7 @@ struct AEAttachmentTab: View {
                 Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 4) {
                     AERow(label: L("Media Type:")) { Text(att.map { $0.mediaType == "unknown" ? L("Unknown") : $0.mediaType } ?? "") }
                     AERow(label: L("File Size:")) { Text(att.map { ByteCountFormatter.string(fromByteCount: Int64($0.content.count), countStyle: .file) } ?? "") }
-                    AERow(label: L("Creation date:")) { Text(att == nil ? "" : L("N/A")) }
+                    AERow(label: L("Creation date:")) { Text(att.map { $0.created.map { Fmt.date($0) } ?? L("N/A") } ?? "") }
                     AERow(label: L("Last Modified date:")) { Text(att.map { $0.modified.map { Fmt.date($0) } ?? L("N/A") } ?? "") }
                 }
                 .padding(4)
@@ -553,27 +557,33 @@ struct AEAttachmentTab: View {
         .padding(10)
     }
 
+    /// CAddEdit_Attachment::OnAttImport. A V4 attachment keeps the file's
+    /// folder and times too (CItemAtt::Import); V3 stores only its
+    /// modification time, so its creation date shows until the editor closes.
     func importFile() {
         let p = NSOpenPanel()
         p.canChooseDirectories = false; p.allowsMultipleSelection = false
         guard p.runModal() == .OK, let u = p.url else { return }
         do {
-            let data = try Data(contentsOf: u)
-            let mtime = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-            m.edits.attachment = EntryAttachment(title: u.deletingPathExtension().lastPathComponent,
-                                                 mediaType: EditorText.mediaType(for: u),
-                                                 fileName: u.lastPathComponent, modified: mtime, content: data)
+            let a = try EntryAttachment(importing: u)
+            if m.edits.v4Attachment && a.content.isEmpty {
+                // A V4 attachment record must have content (upstream rejects the whole file otherwise).
+                EditorAlerts.message(L("The file is empty, so it can't be attached.")); return
+            }
+            m.edits.attachment = a
         } catch {
             EditorAlerts.message(L("Could not read the file."), info: error.localizedDescription)
         }
     }
 
+    func viewAttachment() {
+        guard let a = att, let w = window else { return }
+        AttachmentSupport.view(title: a.title, fileName: a.fileName, mediaType: a.mediaType, data: a.content, on: w)
+    }
+
     func exportFile() {
-        guard let a = att else { return }
-        let p = NSSavePanel()
-        p.nameFieldStringValue = a.fileName.isEmpty ? (a.title.isEmpty ? "attachment" : a.title) : a.fileName
-        guard p.runModal() == .OK, let u = p.url else { return }
-        do { try a.content.write(to: u, options: .atomic) }
-        catch { EditorAlerts.message(L("Could not write the file."), info: error.localizedDescription) }
+        guard let a = att, let w = window else { return }
+        AttachmentSupport.export(title: a.title, fileName: a.fileName, mediaType: a.mediaType, data: a.content,
+                                 times: (a.created, a.modified), on: w)
     }
 }

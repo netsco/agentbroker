@@ -19,6 +19,9 @@ public enum AgentProtocol {
         case inject
         /// Values are returned to the agent (separate, stronger approval).
         case reveal
+        /// Browser/app AutoFill via the credential provider extension: username + password
+        /// of one entry, approved per fill like agent requests.
+        case autofill
     }
 
     /// A reference to one secret: an entry ("service") and a field.
@@ -42,7 +45,7 @@ public enum AgentProtocol {
     }
 
     public struct Request: Codable, Sendable {
-        public enum Op: String, Codable, Sendable { case hello, list, secrets }
+        public enum Op: String, Codable, Sendable { case hello, list, secrets, autofillList, autofill }
         public var v = AgentProtocol.version
         public var op: Op
         public var mode: Mode?
@@ -54,20 +57,26 @@ public enum AgentProtocol {
         public var command: [String]?
         /// Client label, e.g. "pwsafe-agent" or "pwsafe-agent mcp (Claude Code)".
         public var client: String?
+        /// AutoFill: the sites asking (domains) and the chosen entry.
+        public var hosts: [String]?
+        public var entryID: String?
 
-        public init(op: Op, mode: Mode? = nil, refs: [String: SecretRef]? = nil, reason: String? = nil, command: [String]? = nil, client: String? = nil) {
+        public init(op: Op, mode: Mode? = nil, refs: [String: SecretRef]? = nil, reason: String? = nil, command: [String]? = nil,
+                    client: String? = nil, hosts: [String]? = nil, entryID: String? = nil) {
             self.op = op; self.mode = mode; self.refs = refs; self.reason = reason; self.command = command; self.client = client
+            self.hosts = hosts; self.entryID = entryID
         }
     }
 
     public struct ServiceInfo: Codable, Sendable, Hashable {
+        public var id: String?
         public var name: String
         public var group: String
         public var url: String
         public var username: String
         public var fields: [String]
-        public init(name: String, group: String, url: String, username: String, fields: [String]) {
-            self.name = name; self.group = group; self.url = url; self.username = username; self.fields = fields
+        public init(id: String? = nil, name: String, group: String, url: String, username: String, fields: [String]) {
+            self.id = id; self.name = name; self.group = group; self.url = url; self.username = username; self.fields = fields
         }
     }
 

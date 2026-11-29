@@ -1,4 +1,5 @@
 import AppKit
+import PasswordSafeCore
 
 /// Menu bar mirroring the Windows menus (PasswordSafe2.rc2), with macOS
 /// conventions where they clash: ⌘C/⌘A/⌘Q keep their system meanings, so
@@ -58,14 +59,21 @@ enum MainMenu {
         m.addItem(item("Open…", #selector(AppController.openDocument(_:)), "o", target: app))
         let recent = NSMenu(title: L("Open Recent")); recent.delegate = RecentMenuDelegate.shared
         let ri = NSMenuItem(title: L("Open Recent"), action: nil, keyEquivalent: ""); ri.submenu = recent; m.addItem(ri)
+        ri.tag = RecentMenuDelegate.submenuTag
+        m.delegate = RecentMenuDelegate.shared   // MRUOnFileMenu: list recent databases inline
         m.addItem(item("Close", #selector(MainWindowController.closeDatabase(_:)), "w"))
         m.addItem(item("Lock", #selector(MainWindowController.lockDatabase(_:)), "l", [.command, .shift]))
         m.addItem(.separator())
         m.addItem(item("Save", #selector(MainWindowController.saveDocument(_:)), "s"))
         m.addItem(item("Save As…", #selector(MainWindowController.saveDocumentAs(_:)), "s", [.command, .shift]))
+        m.addItem(item("Convert to V3…", #selector(MainWindowController.convertToV3(_:))))
         m.addItem(.separator())
         let ex = NSMenu(title: L("Export To"))
         ex.addItem(item("Password Safe V3 Database…", #selector(MainWindowController.exportV3(_:))))
+        ex.addItem(item("Password Safe V4 (experimental)…", #selector(MainWindowController.exportV4(_:))))
+        ex.addItem(item("V1.x…", #selector(MainWindowController.exportV1(_:))))
+        ex.addItem(item("V2…", #selector(MainWindowController.exportV2(_:))))
+        ex.delegate = ExportMenuDelegate.shared
         ex.addItem(item("Plain Text (tab separated)…", #selector(MainWindowController.exportText(_:))))
         ex.addItem(item("XML Format…", #selector(MainWindowController.exportXML(_:))))
         ex.addItem(item("Filtered entries to Password Safe…", #selector(MainWindowController.exportFilteredDB(_:))))
@@ -82,6 +90,7 @@ enum MainMenu {
         m.addItem(.separator())
         m.addItem(item("Change to Read-Only mode", #selector(MainWindowController.changeMode(_:))))
         m.addItem(item("Properties", #selector(MainWindowController.showProperties(_:)), "i"))
+        m.addItem(item("Set Database ID…", #selector(MainWindowController.setDatabaseID(_:))))
         return m
     }
 
@@ -185,6 +194,7 @@ enum MainMenu {
         m.addItem(item("AutoFill…", #selector(MainWindowController.configureAutoFill(_:))))
         m.addItem(item("AI Agent Access…", #selector(MainWindowController.showAgentAccess(_:))))
         m.addItem(item("Generate Password…", #selector(AppController.generatePassword(_:)), "p", [.command, .option], target: app))
+        m.addItem(item("Yubikey…", #selector(MainWindowController.showYubiKeyConfig(_:))))
         m.addItem(.separator())
         m.addItem(item("Options…", #selector(AppController.showOptionsNoDB(_:)), "m", [.command, .option], target: app))
         return m
@@ -202,7 +212,25 @@ enum MainMenu {
 @MainActor
 final class RecentMenuDelegate: NSObject, NSMenuDelegate {
     static let shared = RecentMenuDelegate()
+    static let submenuTag = 7101, inlineTag = 7102
+
     func menuNeedsUpdate(_ menu: NSMenu) {
+        if let sub = menu.items.first(where: { $0.tag == Self.submenuTag }) {
+            // The File menu: Windows "Recent Databases on File Menu rather than as a sub-menu".
+            for i in menu.items where i.tag == Self.inlineTag { menu.removeItem(i) }
+            let inline = AppPrefs.shared.bool("MRUOnFileMenu") && !RecentDatabases.shared.urls.isEmpty
+            sub.isHidden = inline
+            guard inline else { return }
+            var idx = menu.index(of: sub) + 1
+            for (n, u) in RecentDatabases.shared.urls.enumerated() {
+                let i = NSMenuItem(title: "\(n + 1) \(u.lastPathComponent)", action: #selector(AppController.openRecent(_:)), keyEquivalent: "")
+                i.target = AppController.shared; i.representedObject = u; i.toolTip = u.path; i.tag = Self.inlineTag
+                menu.insertItem(i, at: idx); idx += 1
+            }
+            let sep = NSMenuItem.separator(); sep.tag = Self.inlineTag
+            menu.insertItem(sep, at: idx)
+            return
+        }
         menu.removeAllItems()
         for u in RecentDatabases.shared.urls {
             let i = NSMenuItem(title: u.lastPathComponent, action: #selector(AppController.openRecent(_:)), keyEquivalent: "")
@@ -212,5 +240,16 @@ final class RecentMenuDelegate: NSObject, NSMenuDelegate {
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         menu.addItem(MainMenu.item("Clear Recently Opened List", #selector(AppController.clearRecent(_:)), target: AppController.shared))
+    }
+}
+
+/// Export To shows the V4 item only for a V3 database, as upstream offers
+/// "v4 format (EXPERIMENTAL)" or "v3 format" depending on the open file.
+@MainActor final class ExportMenuDelegate: NSObject, NSMenuDelegate {
+    static let shared = ExportMenuDelegate()
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let mwc = (NSApp.keyWindow?.windowController ?? NSApp.mainWindow?.windowController) as? MainWindowController
+        let isV4 = mwc.map { !$0.session.isLocked && $0.session.db.format == .v4 } ?? false
+        menu.items.first { $0.action == #selector(MainWindowController.exportV4(_:)) }?.isHidden = isV4
     }
 }

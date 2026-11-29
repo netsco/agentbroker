@@ -53,13 +53,18 @@ targets:
           - CFBundleTypeName: Password Safe Database
             CFBundleTypeRole: Editor
             LSHandlerRank: Owner
-            LSItemContentTypes: [org.pwsafe.psafe3]
+            LSItemContentTypes: [org.pwsafe.psafe3, org.pwsafe.psafe4]
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: org.pwsafe.psafe3
             UTTypeDescription: Password Safe Database
             UTTypeConformsTo: [public.data]
             UTTypeTagSpecification:
               public.filename-extension: [psafe3]
+          - UTTypeIdentifier: org.pwsafe.psafe4
+            UTTypeDescription: Password Safe V4 Database (experimental)
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [psafe4]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.pwsafe.mac.PasswordSafe

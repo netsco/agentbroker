@@ -57,7 +57,7 @@ final class EntryEditorModel: ObservableObject {
         let prefs = session.prefs
         defaultPolicy = prefs.defaultPolicy
         databaseSymbols = prefs.string("DefaultSymbols")
-        var ed = EntryEdits(entry: entry)
+        var ed = EntryEdits(entry: entry, in: session.db)
         aliasBase = session.db.base(of: entry).flatMap { b in if case .alias = entry.kind { b } else { nil } }
         let shown = aliasBase.map(AliasSyntax.reference(to:)) ?? entry.password
         password = shown; confirm = shown; originalPasswordText = shown

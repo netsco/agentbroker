@@ -18,6 +18,7 @@
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>org.pwsafe.psafe3</string>
+				<string>org.pwsafe.psafe4</string>
 			</array>
 		</dict>
 	</array>
@@ -59,6 +60,23 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>psafe3</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Password Safe V4 Database (experimental)</string>
+			<key>UTTypeIdentifier</key>
+			<string>org.pwsafe.psafe4</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>psafe4</string>
 				</array>
 			</dict>
 		</dict>

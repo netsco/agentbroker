@@ -25,6 +25,10 @@ struct ExportSheetView: View {
     let showFilters: Bool
     let initialAdvanced: Bool
     let verify: (String) -> Bool
+    /// For a database export: the file extension offered, and a title other
+    /// than "Export" (Export To › V4 / V1.x / V2).
+    var fileExtension = "psafe3"
+    var customTitle: String? = nil
     let done: (ExportChoice?) -> Void
 
     @State private var passkey = ""
@@ -38,7 +42,7 @@ struct ExportSheetView: View {
     @State private var error: String?
 
     private var title: String {
-        switch kind { case .text: L("Export Text"); case .xml: L("Export XML"); case .database: L("Export") }
+        switch kind { case .text: L("Export Text"); case .xml: L("Export XML"); case .database: customTitle ?? L("Export") }
     }
 
     var body: some View {
@@ -98,7 +102,7 @@ struct ExportSheetView: View {
         switch kind {
         case .text: p.allowedContentTypes = [.plainText]
         case .xml: p.allowedContentTypes = [.xml]
-        case .database: p.allowedContentTypes = [UTType(filenameExtension: "psafe3") ?? .data]
+        case .database: p.allowedContentTypes = [UTType(filenameExtension: fileExtension) ?? .data]
         }
         p.allowsOtherFileTypes = true
         if p.runModal() == .OK, let u = p.url { path = u.path; askedOverwrite = true }

@@ -113,8 +113,8 @@ final class FindBar: NSView, NSSearchFieldDelegate {
         if o.findMatches.isEmpty && !field.stringValue.isEmpty { searchChanged(); return }
         guard !o.findMatches.isEmpty else { NSSound.beep(); return }
         o.findIndex = (o.findIndex + d + o.findMatches.count) % o.findMatches.count // wraps, like Windows
-        o.reveal(o.findMatches[o.findIndex])
-        window?.makeFirstResponder(field)
+        // Keep typing focus where it is (toolbar search or find bar).
+        o.reveal(o.findMatches[o.findIndex], focusList: false)
         countLabel.stringValue = String(format: L("%d of %d"), o.findIndex + 1, o.findMatches.count)
     }
 
@@ -138,12 +138,15 @@ struct FindOptions: Equatable {
     var fields: Set<UInt8> = [FieldType.group, FieldType.title, FieldType.user, FieldType.notes, FieldType.url,
                               FieldType.email, FieldType.autotype, FieldType.runCommand, FieldType.customText]
     var includePassword = false
+    /// "Restrict to a subset of entries" (upstream Advanced Find).
+    var subset: EntrySubset? = nil
 }
 
 enum Finder {
     static func find(_ text: String, in db: PasswordDatabase, caseSensitive: Bool, options: FindOptions) -> [UUID] {
         let opts: String.CompareOptions = caseSensitive ? [] : [.caseInsensitive, .diacriticInsensitive]
         return db.entries.filter { e in
+            if let sub = options.subset, !sub.matches(e) { return false }
             for f in options.fields {
                 let v = f == FieldType.customText ? e.customFields.map { $0.name + " " + $0.value }.joined(separator: " ") : e.text(f)
                 if v.range(of: text, options: opts) != nil { return true }

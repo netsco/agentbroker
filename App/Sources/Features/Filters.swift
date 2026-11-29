@@ -79,6 +79,14 @@ import PasswordSafeCore
         return { ev.passes($0, ctx) }
     }
 
+    /// Empty groups that pass the active filter (upstream shows empty groups only when
+    /// the filter's group criteria allow them).
+    func emptyGroupPredicate(for s: DatabaseSession) -> ((String) -> Bool)? {
+        guard !s.isLocked, isActive(for: s), let f = state(for: s).current else { return nil }
+        let ev = FilterEvaluator(f)
+        return { ev.passesEmptyGroup($0) }
+    }
+
     /// Makes `filter` current and applies it (ApplyFilter(true)).
     func apply(_ filter: DisplayFilter, pool: FilterPool, for s: DatabaseSession) {
         let st = state(for: s)
@@ -121,7 +129,8 @@ import PasswordSafeCore
 
     private func rememberName(_ name: String, in s: DatabaseSession) {
         guard !s.isReadOnly, !s.isLocked, s.prefs.string("ActiveFilterName") != name else { return }
-        s.touchSilently { db in var p = db.preferences; p.set("ActiveFilterName", name); db.preferences = p }
+        // Remembered with the next save; applying a filter isn't an edit.
+        s.touchSilently(markDirty: false) { db in var p = db.preferences; p.set("ActiveFilterName", name); db.preferences = p }
     }
 
     func reloadWindows(for s: DatabaseSession) {

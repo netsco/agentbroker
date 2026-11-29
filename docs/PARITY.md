@@ -7,9 +7,11 @@ Source: upstream Windows MFC UI (`src/ui/Windows`: `res/PasswordSafe2.rc2` menus
 > the main window, unlock/lock, entry editor, Options, AI agent access. Items still `[ ]`
 > below are implemented but awaiting UI verification unless listed here.
 >
-> **Not yet:** YubiKey; V4 format; V1/V2 export; attachment creation date; recording a
-> per-entry keyboard shortcut (show/clear only); database ID badge on the menu bar icon;
-> Find "restrict to subset"; empty groups hidden by filters.
+> **Not yet:** nothing from the Windows list; remaining caveat: YubiKey hardware untested. (V4 is read-only by design,
+> so V4 attachment edge cases in merge/compare/filters can't damage a database.)
+> **Done since:** YubiKey (verified against upstream in software; real-key hardware path untested),
+> per-entry keyboard shortcut recording + activation, database ID badge, Find "restrict to subset",
+> empty groups under filters.
 
 Status: `[x]` done · `[~]` partial · `[ ]` not yet · `[-]` Windows-only, not applicable (reason given).
 macOS mapping: Ctrl → ⌘. Where Windows conventions clash with macOS ones (⌘C, ⌘Q, ⌘A), the macOS convention wins and the Windows action moves to the nearest free shortcut.
@@ -140,8 +142,8 @@ System: [ ] menu bar extra (tray) on/off; recent entries N; MRU N; MRU on File m
 
 ## File formats
 - [x] V3 read/write (Swift core; upstream test vectors; Tests/Interop/crosscheck.py against the upstream C++ core: both directions, lossless resave, raw-field round trip, tamper, TOTP)
-- [ ] V4 (experimental upstream; needed for V4 attachments). V3 attachment fields 0x25–0x29 are preserved and supported.
-- [ ] V1/V2 export
+- [x] V4 (experimental upstream): opens read-only with Convert to V3; export to V4; cross-checked against upstream
+- [x] V1/V2 export (+ read), cross-checked
 - [ ] Plain text, XML (pwsafe.xsd), KeePass V1 import
 - [~] Backups: upstream .ibak modes + always-on tiered safety archive; atomic verified save (tests pending)
 

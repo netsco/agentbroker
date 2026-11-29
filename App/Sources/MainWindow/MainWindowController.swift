@@ -15,6 +15,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     let split = NSSplitView()
     let detail = DetailModel()
     var detailPane: NSView?
+    var entryShortcutMonitor: Any?
+    var toolbarApplied = false
+    var v4Banner: NSView?
+    var splitTopPlain: NSLayoutConstraint?
+    var splitTopBanner: NSLayoutConstraint?
+
+    /// V4 databases are read-only here; show the convert banner.
+    func updateV4Banner() {
+        let show = session.db.format == .v4 && !session.isLocked
+        v4Banner?.isHidden = !show
+        splitTopPlain?.isActive = !show
+        splitTopBanner?.isActive = show
+    }
     private var lockedView: NSHostingView<LockedView>?
     var roots: [TreeNode] = []
     var options = TreeOptions()
@@ -23,11 +36,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     var findIndex = 0
     var subview: Subview = .all
     var cancellables = Set<AnyCancellable>()
+    lazy var emptyModel = EmptyListModel()
     lazy var emptyState: NSView = {
-        let v = NSHostingView(rootView: EmptyListView(add: { [weak self] in self?.addEntry(nil) }))
+        let v = NSHostingView(rootView: EmptyListView(model: emptyModel, add: { [weak self] in self?.addEntry(nil) }))
         v.sizingOptions = []
         v.translatesAutoresizingMaskIntoConstraints = false
-        scroll.addSubview(v)
+        // In the pane, over the scroll view (NSScrollView lays out its own subviews).
+        (scroll.superview ?? scroll).addSubview(v, positioned: .above, relativeTo: scroll)
         NSLayoutConstraint.activate([v.centerXAnchor.constraint(equalTo: scroll.centerXAnchor), v.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
                                      v.widthAnchor.constraint(equalToConstant: 260), v.heightAnchor.constraint(equalToConstant: 160)])
         return v
@@ -58,6 +73,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         applyWindowPrefs()
         reload()
         expandInitially()
+        installEntryShortcutMonitor()
         if !w.setFrameUsingName("PasswordSafeMain") { w.center() }
         NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: scroll).sink { [weak self] _ in self?.fitTreeColumn() }.store(in: &cancellables)
         scroll.postsFrameChangedNotifications = true
@@ -129,9 +145,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         split.autosaveName = "PasswordSafeSplit"
         detailHost.isHidden = !AppPrefs.shared.boolDefault("ShowDetailPane", true)
 
-        for v in [split, statusBar] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(v) }
+        let bannerView = NSHostingView(rootView: V4Banner { [weak self] in self?.convertToV3(nil) })
+        bannerView.sizingOptions = [.intrinsicContentSize]
+        v4Banner = bannerView
+        for v in [bannerView, split, statusBar] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(v) }
+        splitTopPlain = split.topAnchor.constraint(equalTo: content.topAnchor)
+        splitTopBanner = split.topAnchor.constraint(equalTo: bannerView.bottomAnchor)
         NSLayoutConstraint.activate([
-            split.topAnchor.constraint(equalTo: content.topAnchor),
+            bannerView.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
+            bannerView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            bannerView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            splitTopPlain!,
             split.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             split.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             statusBar.topAnchor.constraint(equalTo: split.bottomAnchor),
@@ -162,7 +186,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func loadViewOptions() {
         let ap = AppPrefs.shared
         options.flat = ap.string("lastview") == "list"
-        options.groupsFirst = ap.bool("ExplorerTypeTree") // Windows Display › "Groups first"
+        // Display › "Put Groups first in Tree View" (Options writes ExplorerTypeTree and TreeSort together).
+        options.groupsFirst = ap.string("TreeSort") != "alpha"
         options.ascending = ap.bool("ListSortAscending")
         options.showUsername = session.prefs.bool("ShowUsernameInTree")
         options.showPassword = session.prefs.bool("ShowPasswordInTree")
@@ -178,7 +203,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         w.sharingType = session.prefs.bool("ExcludeFromScreenCapture") && !LaunchOptions.allowScreenCapture ? .none : .readOnly
         let transparency = ap.bool("EnableWindowTransparency") ? ap.int("WindowTransparency") : 0
         w.alphaValue = CGFloat(100 - transparency) / 100
-        w.toolbar?.isVisible = ap.bool("ShowToolbar")
+        if !toolbarApplied { w.toolbar?.isVisible = ap.bool("ShowToolbar"); toolbarApplied = true }
         switch ap.int("DisplayMode") {
         case 1: NSApp.appearance = NSAppearance(named: .aqua)
         case 2: NSApp.appearance = NSAppearance(named: .darkAqua)
@@ -220,13 +245,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         options.showPassword = session.prefs.bool("ShowPasswordInTree")
         let selected = selectedUUIDs()
         let expanded = currentExpandedGroups()
-        roots = TreeBuilder.build(session.db, options: options, visible: visiblePredicate())
+        // Empty groups survive a filter only if the filter passes them and no subview is active.
+        let emptyOK = subview == .all ? ActiveFilter.shared.emptyGroupPredicate(for: session) : nil
+        roots = TreeBuilder.build(session.db, options: options, visible: visiblePredicate(), emptyGroupVisible: emptyOK)
         outline.reloadData()
         restoreExpanded(expanded.isEmpty ? expandedGroups : expanded, filtering: visiblePredicate() != nil)
         select(uuids: selected)
+        updateV4Banner()
         fitTreeColumn()
         updateStatus()
         updateDetail()
+        emptyModel.filtered = visiblePredicate() != nil
         emptyState.isHidden = !roots.isEmpty
     }
 
@@ -269,7 +298,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if let f = rows.first { outline.scrollRowToVisible(f) }
     }
 
-    func reveal(_ uuid: UUID) {
+    func reveal(_ uuid: UUID, focusList: Bool = true) {
+        if !(0..<outline.numberOfRows).contains(where: { (outline.item(atRow: $0) as? TreeNode)?.uuid == uuid }) { reload() }
         if subview != .all || !(visiblePredicate().map { p in session.entry(uuid).map(p) ?? false } ?? true) {
             subview = .all; ActiveFilter.shared.clear(for: session); reload()
         }
@@ -277,7 +307,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         var path = [String]()
         for part in e.groupPath { path.append(part); expandGroup(Entry.joinGroup(path)) }
         select(uuids: [uuid])
-        window?.makeFirstResponder(outline)
+        if focusList { window?.makeFirstResponder(outline) }
     }
 
     func expandGroup(_ path: String) {
@@ -308,6 +338,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     // MARK: Locked state
 
     func showLocked() {
+        findBar.toolbarField?.stringValue = ""
+        findBar.field.stringValue = ""
         // Close any open sheet (editors, auth code, subset…) so no data stays on screen.
         while let sheet = window?.attachedSheet { window?.endSheet(sheet); sheet.orderOut(nil) }
         updateDetail()
@@ -349,6 +381,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     func windowShouldClose(_ sender: NSWindow) -> Bool { confirmClose() }
 
     func windowWillClose(_ notification: Notification) {
+        if let m = entryShortcutMonitor { NSEvent.removeMonitor(m); entryShortcutMonitor = nil }
         TreeDisplayStatus.store(from: self)
         session.close()
         AppController.shared.windowClosed(self)
@@ -409,13 +442,36 @@ struct LockedView: View {
     }
 }
 
+struct V4Banner: View {
+    let convert: () -> Void
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(L("Password Safe V4 database (experimental format) — opened read-only")).font(.callout.weight(.semibold))
+                Text(L("To edit it, convert it to a standard V3 database. Attachments are kept; the V4 file is left unchanged."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button(L("Convert to V3…"), action: convert).controlSize(.regular)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(Color.orange.opacity(0.12))
+        .overlay(alignment: .bottom) { Divider() }
+    }
+}
+
+final class EmptyListModel: ObservableObject { @Published var filtered = false }
+
 struct EmptyListView: View {
+    @ObservedObject var model: EmptyListModel
     let add: () -> Void
     var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: "tray").font(.system(size: 36, weight: .light)).foregroundStyle(.tertiary)
-            Text(L("No entries")).font(.headline).foregroundStyle(.secondary)
-            Button(L("Add Entry…"), action: add)
+            Image(systemName: model.filtered ? "line.3.horizontal.decrease.circle" : "tray")
+                .font(.system(size: 36, weight: .light)).foregroundStyle(.tertiary)
+            Text(model.filtered ? L("No matching entries") : L("No entries")).font(.headline).foregroundStyle(.secondary)
+            if !model.filtered { Button(L("Add Entry…"), action: add) }
         }
     }
 }
