@@ -78,6 +78,8 @@ public struct PWSV3File: Equatable, Sendable {
     public static let tag: [UInt8] = Array("PWS3".utf8)
     public static let terminalBlock: [UInt8] = Array("PWS3-EOFPWS3-EOF".utf8)
     public static let minIterations: UInt32 = 262_144
+    /// Upstream MAX_USABLE_HASH_ITERS (1 << 25) with headroom.
+    public static let maxIterations: UInt32 = 1 << 26
     /// Format version written: 0x0311 (little-endian 0x11, 0x03).
     public static let formatVersion: UInt16 = 0x0311
     static let minFileLength = 232
@@ -98,6 +100,9 @@ public struct PWSV3File: Equatable, Sendable {
         guard bytes.count >= minFileLength else { throw .truncated }
         let salt = Array(bytes[4..<36])
         let iter = readUInt32(bytes, 36)
+        // Unauthenticated work factor: refuse absurd values (upstream's usable max is 2^25)
+        // rather than freezing for hours on a crafted file.
+        guard iter <= PWSV3File.maxIterations else { throw .corrupt("key-stretching iteration count \(iter) is unreasonably large") }
         var pass = Array(passphrase.utf8)
         defer { pass.wipe() }
         let p = KeyStretch.stretch(passphrase: pass, salt: salt, iterations: iter)

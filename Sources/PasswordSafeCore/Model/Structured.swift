@@ -28,7 +28,7 @@ public struct PasswordHistory: Equatable, Hashable, Sendable {
         guard sc.count >= 5 else { return nil }
         func hexInt(_ from: Int, _ len: Int) -> Int? {
             guard from + len <= sc.count else { return nil }
-            return Int(String(String.UnicodeScalarView(sc[from..<(from + len)])), radix: 16)
+            return strictHex(String(String.UnicodeScalarView(sc[from..<(from + len)])))
         }
         guard let f = hexInt(0, 1), let mm = hexInt(1, 2), let nn = hexInt(3, 2) else { return nil }
         enabled = f != 0
@@ -106,7 +106,7 @@ public struct PasswordPolicy: Equatable, Hashable, Sendable, Codable {
     public init?(encoded s: String) {
         guard s.count == 19, s.allSatisfy(\.isHexDigit) else { return nil }
         let c = Array(s)
-        func h(_ a: Int, _ n: Int) -> Int { Int(String(c[a..<(a + n)]), radix: 16)! }
+        func h(_ a: Int, _ n: Int) -> Int { strictHex(String(c[a..<(a + n)]))! }
         flags = Flags(rawValue: UInt16(h(0, 4)))
         // Field order as upstream PWPolicy.cpp actually writes it (formatV3.txt's
         // description differs): length, digits, lowercase, symbols, uppercase.
@@ -123,7 +123,7 @@ public struct PasswordPolicy: Equatable, Hashable, Sendable, Codable {
 public enum NamedPolicies {
     public static func decode(_ s: String) -> [String: PasswordPolicy] {
         let c = Array(s)
-        func hex(_ a: Int, _ n: Int) -> Int? { a + n <= c.count ? Int(String(c[a..<(a + n)]), radix: 16) : nil }
+        func hex(_ a: Int, _ n: Int) -> Int? { a >= 0 && a + n <= c.count ? strictHex(String(c[a..<(a + n)])) : nil }
         guard let num = hex(0, 2) else { return [:] }
         var out = [String: PasswordPolicy](), j = 2
         for _ in 0..<num {
@@ -179,7 +179,7 @@ public struct CustomField: Equatable, Hashable, Sendable, Identifiable {
         var out = [CustomField](), pos = 0
         var cur: CustomField? = nil
         func hex(_ a: Int, _ n: Int) -> Int? {
-            a + n <= b.count ? Int(String(decoding: b[a..<(a + n)], as: UTF8.self), radix: 16) : nil
+            a >= 0 && a + n <= b.count ? strictHex(String(decoding: b[a..<(a + n)], as: UTF8.self)) : nil
         }
         while pos < b.count {
             guard let pid = hex(pos, 2), let len = hex(pos + 2, 4) else { break }
@@ -226,4 +226,12 @@ public struct CustomField: Equatable, Hashable, Sendable, Identifiable {
             return s
         }.joined(separator: "000000")
     }
+}
+
+
+/// Hex digits only (no sign, no spaces): `Int(_:radix:)` alone accepts "-1", which turns
+/// attacker-controlled lengths negative.
+func strictHex(_ s: String) -> Int? {
+    guard !s.isEmpty, s.utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 70) || ($0 >= 97 && $0 <= 102) }) else { return nil }
+    return Int(s, radix: 16)
 }

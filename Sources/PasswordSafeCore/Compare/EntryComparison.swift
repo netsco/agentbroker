@@ -53,8 +53,10 @@ public enum EntryComparison {
             let label = ft == 0xF0 ? "Entry type" : ft == FieldType.twoFactorKey ? "Authentication Secret" : DatabaseCompare.fieldName(ft)
             let v1 = value(a, dbA, ft), v2 = value(b, dbB, ft)
             if v1.isEmpty && v2.isEmpty && ft != FieldType.title { continue }
+            // Custom fields: masked if either side has any field marked sensitive.
             let sensitive = [FieldType.password, FieldType.twoFactorKey, FieldType.pwHistory, FieldType.ccNumber,
                              FieldType.ccVerifValue, FieldType.ccPIN].contains(ft)
+                || (ft == FieldType.customText && (a.customFields + b.customFields).contains { $0.sensitive })
             out.append(Row(id: out.count, field: label, value1: v1, value2: v2, sensitive: sensitive))
         }
         return out

@@ -64,23 +64,31 @@ public enum PasswordGenerator {
     /// gpw-style random walk over trigram frequencies, then "leet" substitution and case.
     static func pronounceable(length: Int, lower: Bool, upper: Bool, digits: Bool, symbols: Bool) -> String {
         var pw = [Int]() // letters 0...25
-        var ranno = SecureRandom.uniform(Trigrams.sigma + 1), sum = 0
-        outer: for a in 0..<26 { for b in 0..<26 { for c in 0..<26 {
-            sum += Trigrams.freq(a, b, c)
-            if sum > ranno { pw = [a, b, c]; break outer }
-        } } }
-        if pw.isEmpty { pw = [0, 0, 0] }
-        while pw.count < length {
-            let a = pw[pw.count - 2], b = pw[pw.count - 1]
-            var total = 0
-            for c in 0..<26 { total += Trigrams.freq(a, b, c) }
-            if total == 0 { break }
-            ranno = SecureRandom.uniform(total + 1); sum = 0
-            for c in 0..<26 {
+        // Random walk; a dead end (no continuation in the table) restarts the walk so the
+        // requested length is always met.
+        for _ in 0..<1000 {
+            pw = []
+            var ranno = SecureRandom.uniform(Trigrams.sigma + 1), sum = 0
+            outer: for a in 0..<26 { for b in 0..<26 { for c in 0..<26 {
                 sum += Trigrams.freq(a, b, c)
-                if sum > ranno { pw.append(c); break }
+                if sum > ranno { pw = [a, b, c]; break outer }
+            } } }
+            if pw.isEmpty { continue }
+            var dead = false
+            while pw.count < length {
+                let a = pw[pw.count - 2], b = pw[pw.count - 1]
+                var total = 0
+                for c in 0..<26 { total += Trigrams.freq(a, b, c) }
+                if total == 0 { dead = true; break }
+                ranno = SecureRandom.uniform(total); sum = 0
+                for c in 0..<26 {
+                    sum += Trigrams.freq(a, b, c)
+                    if sum > ranno { pw.append(c); break }
+                }
             }
+            if !dead { break }
         }
+        while pw.count < length { pw.append(SecureRandom.uniform(26)) } // unreachable in practice
         var chars = pw.prefix(length).map { Character(Unicode.Scalar(UInt8(97 + $0))) }
         if digits || symbols {
             var sc = chars.indices.filter { i in

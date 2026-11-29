@@ -9,11 +9,14 @@ public enum Base32 {
     public static func decode(_ s: String) -> [UInt8]? {
         var bits: UInt32 = 0, nbits = 0, out = [UInt8]()
         var sawPad = false
-        for ch in s {
+        for u in s.unicodeScalars {
+            guard u.isASCII else { return nil }   // e.g. "ß" uppercases to two characters
+            let ch = Character(u)
             if ch == " " || ch == "-" { continue }
             if ch == "=" { sawPad = true; continue }
             if sawPad { return nil }
-            guard let v = alphabet.firstIndex(of: Character(ch.uppercased())) else { return nil }
+            let up = Character(Unicode.Scalar(UInt8(u.value >= 97 && u.value <= 122 ? u.value - 32 : u.value)))
+            guard let v = alphabet.firstIndex(of: up) else { return nil }
             bits = (bits << 5) | UInt32(v); nbits += 5
             if nbits >= 8 { nbits -= 8; out.append(UInt8(truncatingIfNeeded: bits >> UInt32(nbits))) }
             bits &= (1 << UInt32(nbits)) - 1
@@ -54,8 +57,9 @@ public struct TOTPParameters: Equatable, Hashable, Sendable {
         guard let key = Base32.decode(base32Secret), !key.isEmpty else { throw TOTPError.invalidKey }
         guard (1...10).contains(digits), timeStep > 0, algorithm == 0 else { throw TOTPError.invalidParameters }
         let t = Int64(time.timeIntervalSince1970.rounded(.down))
-        guard t >= startTime else { throw TOTPError.invalidParameters }
-        let counter = UInt64((t - startTime) / Int64(timeStep))
+        let (delta, overflow) = t.subtractingReportingOverflow(startTime)
+        guard startTime >= 0, !overflow, delta >= 0 else { throw TOTPError.invalidParameters }
+        let counter = UInt64(delta / Int64(timeStep))
         var msg = [UInt8](repeating: 0, count: 8)
         for i in 0..<8 { msg[i] = UInt8(truncatingIfNeeded: counter >> (8 * UInt64(7 - i))) }
         let mac = Array(HMAC<Insecure.SHA1>.authenticationCode(for: msg, using: SymmetricKey(data: key)))
@@ -74,8 +78,9 @@ public struct TOTPParameters: Equatable, Hashable, Sendable {
 
     /// Seconds remaining in the current step.
     public func secondsRemaining(at time: Date) -> Int {
-        guard timeStep > 0 else { return 0 }
-        let t = Int64(time.timeIntervalSince1970.rounded(.down)) - startTime
+        guard timeStep > 0, startTime >= 0 else { return 0 }
+        let (t, overflow) = Int64(time.timeIntervalSince1970.rounded(.down)).subtractingReportingOverflow(startTime)
+        guard !overflow else { return 0 }
         return timeStep - Int(((t % Int64(timeStep)) + Int64(timeStep)) % Int64(timeStep))
     }
 }

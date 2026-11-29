@@ -59,19 +59,25 @@ public enum AgentProtocol {
         public var client: String?
         /// Working directory the command will run in (inject mode), shown and bound to grants.
         public var cwd: String?
+        /// Which open database to use (name or file name); nil = the user's default for agents.
+        public var database: String?
+        /// Environment the command will run with that affects what runs (PATH). Bound to grants.
+        public var env: [String: String]?
         /// AutoFill: the sites asking (domains) and the chosen entry.
         public var hosts: [String]?
         public var entryID: String?
 
         public init(op: Op, mode: Mode? = nil, refs: [String: SecretRef]? = nil, reason: String? = nil, command: [String]? = nil,
-                    client: String? = nil, hosts: [String]? = nil, entryID: String? = nil, cwd: String? = nil) {
+                    client: String? = nil, hosts: [String]? = nil, entryID: String? = nil, cwd: String? = nil, database: String? = nil) {
             self.op = op; self.mode = mode; self.refs = refs; self.reason = reason; self.command = command; self.client = client
-            self.hosts = hosts; self.entryID = entryID; self.cwd = cwd
+            self.hosts = hosts; self.entryID = entryID; self.cwd = cwd; self.database = database
         }
     }
 
     public struct ServiceInfo: Codable, Sendable, Hashable {
         public var id: String?
+        /// The database the entry is in.
+        public var database: String?
         public var name: String
         public var group: String
         public var url: String
@@ -100,12 +106,37 @@ public enum AgentProtocol {
     }
 
     /// Replaces every occurrence of the (non-empty) secret values in `text` with [REDACTED:NAME].
+    /// Scans left to right and, at each position, prefers the longest secret that matches,
+    /// so overlapping secrets (a username that prefixes a password) never leak a tail.
     public static func redact(_ text: String, secrets: [String: String]) -> String {
-        var t = text
-        for (name, v) in secrets.sorted(by: { $0.value.count > $1.value.count }) where !v.isEmpty {
-            t = t.replacingOccurrences(of: v, with: "[REDACTED:\(name)]")
+        var r = Redactor(secrets: secrets)
+        return r.scan(Array(text), final: true).out
+    }
+
+    struct Redactor {
+        let sorted: [(name: String, value: [Character])]
+        let maxLen: Int
+        init(secrets: [String: String]) {
+            sorted = secrets.filter { !$0.value.isEmpty }.map { ($0.key, Array($0.value)) }.sorted { $0.value.count > $1.value.count }
+            maxLen = sorted.first?.value.count ?? 0
         }
-        return t
+        /// Returns redacted output for the decided part, and the undecided raw tail.
+        func scan(_ raw: [Character], final: Bool) -> (out: String, rest: [Character]) {
+            var out = "", i = 0
+            while i < raw.count {
+                // Not final: a secret starting here might still extend past what we have.
+                if !final && raw.count - i < maxLen {
+                    let tail = raw[i...]
+                    if sorted.contains(where: { $0.value.starts(with: tail) || tail.starts(with: $0.value) }) { break }
+                }
+                if let m = sorted.first(where: { i + $0.value.count <= raw.count && Array(raw[i..<(i + $0.value.count)]) == $0.value }) {
+                    out += "[REDACTED:\(m.name)]"; i += m.value.count
+                } else {
+                    out.append(raw[i]); i += 1
+                }
+            }
+            return (out, Array(raw[i...]))
+        }
     }
 }
 
@@ -149,32 +180,25 @@ public enum AgentMatcher {
 }
 
 
-/// Redacts secrets from a stream of output chunks, holding back just enough text that
-/// a secret split across chunks is still caught.
+/// Redacts secrets from a stream of output chunks. Undecided *raw* input is held back
+/// (never already-redacted text), so secrets split across chunks or overlapping each other
+/// are always caught.
 public struct StreamingRedactor: Sendable {
     private let secrets: [String: String]
-    private let keep: Int
-    private var pending = ""
+    private var pending: [Character] = []
 
-    public init(secrets: [String: String]) {
-        self.secrets = secrets
-        keep = max((secrets.values.map(\.count).max() ?? 1) - 1, 0)
-    }
+    public init(secrets: [String: String]) { self.secrets = secrets }
 
-    /// Returns the text that is safe to emit now.
     public mutating func feed(_ chunk: String) -> String {
-        pending += chunk
-        let red = AgentProtocol.redact(pending, secrets: secrets)
-        // Hold back the tail that could be the start of a secret.
-        guard red.count > keep else { pending = red; return "" }
-        let cut = red.index(red.endIndex, offsetBy: -keep)
-        pending = String(red[cut...])
-        return String(red[..<cut])
+        pending += Array(chunk)
+        let (out, rest) = AgentProtocol.Redactor(secrets: secrets).scan(pending, final: false)
+        pending = rest
+        return out
     }
 
     public mutating func finish() -> String {
-        let out = AgentProtocol.redact(pending, secrets: secrets)
-        pending = ""
+        let (out, _) = AgentProtocol.Redactor(secrets: secrets).scan(pending, final: true)
+        pending = []
         return out
     }
 }

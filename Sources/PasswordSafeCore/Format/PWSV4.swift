@@ -81,6 +81,7 @@ public struct PWSV4KeyBlock: Equatable, Hashable, Sendable {
 
     /// K and L if `passphrase` unwraps this block.
     func keys(_ passphrase: String) -> (k: [UInt8], l: [UInt8])? {
+        guard iterations <= PWSV3File.maxIterations else { return nil } // unauthenticated work factor
         var p = Self.stretch(passphrase, salt: salt, iterations: iterations)
         defer { p.wipe() }
         guard let fish = try? Twofish(key: p) else { return nil }

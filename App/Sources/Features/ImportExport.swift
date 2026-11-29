@@ -362,14 +362,7 @@ import PasswordSafeCore
 enum SecureFile {
     static func write(_ data: Data, to url: URL) throws {
         let target = url.resolvingSymlinksInPath().standardizedFileURL
-        let openDBs = AppController.shared.windows.compactMap { $0.session.url?.resolvingSymlinksInPath().standardizedFileURL.path }
-        if openDBs.contains(target.path) {
-            throw PWSError.io(L("You can't export over a database that is open. Choose a different file name."))
-        }
-        // V4 detection needs the whole file (key blocks); databases are small.
-        if let existing = try? Data(contentsOf: target), DatabaseCodec.detect(existing) != nil {
-            throw PWSError.io(L("That file is a Password Safe database; exporting would overwrite it. Choose a different file name."))
-        }
+        try DatabaseDocument.checkExportDestination(target, allowOverwritingClosedDatabase: false)
         let dir = target.deletingLastPathComponent()
         let tmp = dir.appendingPathComponent(".\(target.lastPathComponent).\(UUID().uuidString.prefix(8)).tmp")
         let fd = Darwin.open(tmp.path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0o600)

@@ -19,7 +19,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillFinishLaunching(_ n: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false   // no "Show Tab Bar" items
-        if let icon = NSImage(named: "AppIcon") { NSApp.applicationIconImage = icon }   // alerts use it even before LaunchServices catches up
+        if let u = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"), let icon = NSImage(contentsOf: u) {
+            NSApp.applicationIconImage = icon   // alerts use it even before LaunchServices catches up
+        }   // alerts use it even before LaunchServices catches up
         NSApp.mainMenu = MainMenu.build()
     }
 

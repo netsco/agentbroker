@@ -59,6 +59,7 @@ extension DatabaseDocument {
 
     /// Copy with fsync, via a temp file and rename (Manage › Make Backup).
     static func copyDurably(from src: URL, to dest: URL) throws {
+        try checkExportDestination(dest, allowOverwritingClosedDatabase: true)
         let data = try Data(contentsOf: src)
         let tmp = dest.deletingLastPathComponent().appendingPathComponent(".\(dest.lastPathComponent).tmp")
         try? FileManager.default.removeItem(at: tmp)
@@ -73,10 +74,12 @@ extension DatabaseDocument {
 @MainActor
 enum ReportWindow {
     private static var open: [NSWindowController] = []
+    static func closeAll() { for wc in open { wc.window?.contentViewController = nil; wc.close() }; open.removeAll() }
     static func show(title: String, text: String) {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 440), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         w.title = String(format: L("%@ Report"), title)
         w.isReleasedWhenClosed = false
+        w.sharingType = LaunchOptions.allowScreenCapture ? .readOnly : .none   // reports can include entry details
         w.contentViewController = NSHostingController(rootView: ReportView(text: text, title: title))
         let wc = NSWindowController(window: w)
         open.append(wc)
@@ -98,7 +101,10 @@ struct ReportView: View {
                 Button(L("Copy to Clipboard")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) }
                 Button(L("Save to Disk…")) {
                     let p = NSSavePanel(); p.nameFieldStringValue = "\(title) Report.txt"
-                    if p.runModal() == .OK, let u = p.url { try? text.write(to: u, atomically: true, encoding: .utf8) }
+                    if p.runModal() == .OK, let u = p.url {
+                        do { try SecureFile.write(Data(text.utf8), to: u) }
+                        catch { Alerts.error(L("Save failed"), info: error.localizedDescription) }
+                    }
                 }
             }.padding(10)
         }.frame(minWidth: 420, minHeight: 300)
@@ -111,6 +117,8 @@ final class ReportMenu: NSObject {
     static let shared = ReportMenu()
     var reports: [String: String] = [:]
     func record(_ kind: String, _ text: String) { reports[kind] = text }
+    /// Called on lock: drop cached report text and close report windows.
+    func clearAll() { reports = [:]; ReportWindow.closeAll() }
     @objc func showReport(_ sender: NSMenuItem) {
         guard let k = sender.representedObject as? String else { return }
         if let t = reports[k] { ReportWindow.show(title: sender.title, text: t) }

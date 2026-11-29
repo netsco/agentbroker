@@ -127,6 +127,7 @@ public final class DatabaseDocument: @unchecked Sendable {
         doc.backupPolicy = backupPolicy
         doc.keyBlocks = kbs.count > 1 ? kbs : PWSV4KeyBlocks()
         doc.signature = FileSignature(data: data, modified: modified)
+        register(url); doc.registered = true
         if !readOnly {
             doc.lock = try LockFile.acquire(for: url, force: ignoreLock)
         }
@@ -145,6 +146,7 @@ public final class DatabaseDocument: @unchecked Sendable {
             doc.signature = FileSignature.of(url)
         }
         doc.lock = try LockFile.acquire(for: url, force: false)
+        register(url); doc.registered = true
         try doc.save(database, force: overwrite)
         return doc
     }
@@ -168,11 +170,57 @@ public final class DatabaseDocument: @unchecked Sendable {
         self.url = url; self.passphrase = passphrase; self.readOnly = readOnly
     }
 
-    deinit { lock?.release() }
+    deinit { lock?.release(); if registered { Self.unregister(url) } }
 
-    public func close() { lock?.release(); lock = nil }
+    public func close() {
+        lock?.release(); lock = nil
+        if registered { Self.unregister(url); registered = false }
+    }
 
-    public func verifyPassphrase(_ p: String) -> Bool { p == passphrase }
+    // MARK: Open-database registry (exports must never overwrite an open database)
+
+    nonisolated(unsafe) private static var openPaths: [String: Int] = [:]
+    private static let registryLock = NSLock()
+
+    static func register(_ u: URL) {
+        registryLock.lock(); openPaths[canonical(u).path, default: 0] += 1; registryLock.unlock()
+    }
+    static func unregister(_ u: URL) {
+        registryLock.lock(); defer { registryLock.unlock() }
+        let k = canonical(u).path
+        if let n = openPaths[k] { openPaths[k] = n > 1 ? n - 1 : nil }
+    }
+    private var registered = false
+
+    /// True if `u` is a database currently open in this process.
+    public static func isOpen(_ u: URL) -> Bool {
+        registryLock.lock(); defer { registryLock.unlock() }
+        return openPaths[canonical(u).path] != nil
+    }
+
+    /// Refuses destinations that are open databases (all writers) and, for
+    /// plaintext/other-format writers, any existing Password Safe database file.
+    public static func checkExportDestination(_ u: URL, allowOverwritingClosedDatabase: Bool) throws {
+        if isOpen(u) { throw PWSError.io("You can't write over a database that is open. Choose a different file name.") }
+        if !allowOverwritingClosedDatabase, let d = try? Data(contentsOf: canonical(u)), DatabaseCodec.detect(d) != nil {
+            throw PWSError.io("That file is a Password Safe database; writing there would overwrite it. Choose a different file name.")
+        }
+    }
+
+    public func verifyPassphrase(_ p: String) -> Bool {
+        if passphraseForgotten { return (try? reload(passphrase: p)) != nil }
+        return p == passphrase
+    }
+
+    /// Lock: drop the in-memory master password (best effort: Swift strings can't be wiped).
+    public private(set) var passphraseForgotten = false
+    public func forgetPassphrase() { passphrase = ""; passphraseForgotten = true }
+
+    /// Unlock: re-authenticates against the file on disk, then restores the passphrase.
+    public func rememberPassphrase(_ p: String) throws {
+        _ = try reload(passphrase: p)
+        passphrase = p; passphraseForgotten = false
+    }
 
     public func changePassphrase(_ p: String) {
         if !keyBlocks.isEmpty && !keyBlocks.changePassphrase(old: passphrase, new: p) { keyBlocks = PWSV4KeyBlocks() }
@@ -213,6 +261,7 @@ public final class DatabaseDocument: @unchecked Sendable {
     public func save(_ db: PasswordDatabase, force: Bool = false) throws -> URL? {
         try queue.sync {
             guard !readOnly else { throw PWSError.io("The database is open read-only.") }
+            guard !passphraseForgotten else { throw PWSError.io("The database is locked.") }
             if !force && changedOnDisk() { throw PWSError.fileChangedOnDisk }
 
             let file = DatabaseCodec.file(for: db, keyBlocks: keyBlocks)
@@ -242,9 +291,14 @@ public final class DatabaseDocument: @unchecked Sendable {
                 guard rename(tmp.path, url.path) == 0 else {
                     throw PWSError.io("Couldn't replace the database: \(String(cString: strerror(errno)))")
                 }
-                Self.fsyncDirectory(dir)
+                let durable = Self.fsyncDirectory(dir) || Self.fsyncDirectory(dir)
                 let modified = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? Date()
                 signature = FileSignature(data: data, modified: modified)
+                guard durable else {
+                    // The new file is in place but the directory entry may not be on disk yet:
+                    // report it so the session stays "unsaved" and the user can save again.
+                    throw PWSError.io("The database was written, but the disk didn't confirm the change is permanent. Save again to be sure.")
+                }
                 return backupURL
             } catch {
                 unlink(tmp.path)
@@ -258,6 +312,7 @@ public final class DatabaseDocument: @unchecked Sendable {
         let newURL = Self.canonical(newURL)
         let newLock = try LockFile.acquire(for: newURL, force: false)
         let oldURL = url, oldSig = signature, oldLock = lock, oldRO = readOnly
+        Self.unregister(oldURL); Self.register(newURL)
         url = newURL; signature = FileSignature.of(newURL); lock = newLock; readOnly = false
         do {
             try save(db, force: true)
@@ -271,6 +326,7 @@ public final class DatabaseDocument: @unchecked Sendable {
 
     /// Writes a copy elsewhere (Export / Save a copy) without switching files.
     public func writeCopy(_ db: PasswordDatabase, to dest: URL, passphrase p: String? = nil) throws {
+        try Self.checkExportDestination(dest, allowOverwritingClosedDatabase: true)
         let pass = p ?? passphrase
         let file = DatabaseCodec.file(for: db, keyBlocks: p == nil ? keyBlocks : PWSV4KeyBlocks())
         let data = try file.write(passphrase: pass)

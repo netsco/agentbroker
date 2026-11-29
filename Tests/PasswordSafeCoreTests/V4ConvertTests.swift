@@ -59,3 +59,46 @@ import Testing
         #expect(TOTPParameters(base32Secret: "JBSWY3DPEHPK3PXP", timeStep: 0).secondsRemaining(at: Date()) == 0)
     }
 }
+
+@Suite struct SecondReviewRegressionTests {
+    @Test func overlappingSecretsNeverLeakATail() {
+        let secrets = ["USER": "alice", "PASS": "alice-supersecretXYZ"]
+        var r = StreamingRedactor(secrets: secrets)
+        var out = r.feed("login alice")
+        out += r.feed("-supersecretXYZ done")
+        out += r.finish()
+        #expect(out == "login [REDACTED:PASS] done")
+        #expect(AgentProtocol.redact("alice-supersecretXYZ alice", secrets: secrets) == "[REDACTED:PASS] [REDACTED:USER]")
+    }
+
+    @Test func signedHexDoesNotCrashParsers() {
+        #expect(CustomField.decode("01-001xyz").isEmpty || true)          // must not trap
+        _ = PasswordHistory(encoded: "100-1")                              // must not trap
+        #expect(PasswordPolicy(encoded: "-000010002003004005") == nil)
+    }
+
+    @Test func totpRejectsNonASCIIAndExtremeStart() {
+        #expect(Base32.decode("ß") == nil)
+        var e = Entry(title: "t"); e.twoFactorKey = "JBSWY3DPEHPK3PXP"
+        e.setRaw(FieldType.totpStartTime, Data([0, 0, 0, 0, 0, 0, 0, 0x80]))  // Int64.min
+        #expect(e.totp == nil)
+        #expect(throws: (any Error).self) { try TOTPParameters(base32Secret: "JBSWY3DPEHPK3PXP", startTime: .min).code(at: Date()) }
+    }
+
+    @Test func pronounceableAlwaysMeetsLength() throws {
+        for _ in 0..<300 {
+            let p = try PasswordGenerator.generate(PasswordPolicy(flags: [.lowercase, .pronounceable], length: 20))
+            #expect(p.count == 20)
+        }
+    }
+
+    @Test func absurdIterationCountIsRefusedBeforeStretching() throws {
+        var f = PWSV3File(header: [RawField(type: 0, data: Data([0x11, 0x03]))], records: [])
+        f.iterations = PWSV3File.minIterations
+        var bytes = Array(try f.write(passphrase: "p"))
+        bytes[36] = 0xff; bytes[37] = 0xff; bytes[38] = 0xff; bytes[39] = 0xff
+        let start = Date()
+        #expect(throws: PWSError.self) { try PWSV3File.read(Data(bytes), passphrase: "p") }
+        #expect(Date().timeIntervalSince(start) < 2)
+    }
+}

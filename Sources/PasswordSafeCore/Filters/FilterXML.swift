@@ -298,7 +298,9 @@ public enum FilterXML {
         let t = s.drop { $0 == " " || $0 == "\t" || $0 == "\n" }
         var sign = 1, digits = Substring(t)
         if let f = digits.first, f == "-" || f == "+" { sign = f == "-" ? -1 : 1; digits = digits.dropFirst() }
-        return sign * (Int(digits.prefix { $0.isASCII && $0.isNumber }) ?? 0)
+        // Bounded like C's 32-bit int: huge values can't overflow later arithmetic.
+        let v = Int(digits.prefix(10).prefix { $0.isASCII && $0.isNumber }) ?? 0
+        return sign * min(v, Int(Int32.max))
     }
 
     /// VerifyXMLDateString "yyyy-mm-dd" (local midnight; 1970-01-01 means unset).

@@ -183,6 +183,7 @@ claude mcp add password-safe -- "/Applications/Password Safe.app/Contents/MacOS/
 ```
 
 - It's off by default. Turn it on in Manage › **AI Agent Access…**, then allow each entry individually (Edit › *Allow AI Agent Access*).
+- With several databases open, requests go to the one named with `--db` / the MCP `database` argument, or to the default you choose in AI Agent Access; never just the frontmost window. The prompt and the log show which database.
 - **Inject by default:** secrets go into the command's environment, and any occurrence in its output is replaced with `[REDACTED:NAME]`. The prompt shows the exact command, the reason given, and the requesting process chain (e.g. `pwsafe-agent ← node ← claude`).
 - **Reveal**, which returns the value to the agent, has its own explicit prompt.
 - Optional 15-minute grants are off by default. They apply only to inject mode and only to the exact same client and command, and are cleared on lock, sleep and quit.

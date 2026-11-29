@@ -178,6 +178,8 @@ final class DatabaseSession: ObservableObject {
     /// Unsaved changes kept *encrypted* (with the master password) when the
     /// pre-lock save failed; restored, still unsaved, on unlock.
     private var sealedUnsaved: Data?
+    /// Locked with changes that couldn't be saved (kept encrypted until unlock).
+    var hasLockedUnsavedChanges: Bool { isLocked && sealedUnsaved != nil }
 
     /// Locks: saves pending changes, then drops the decrypted data from memory.
     /// Locking always happens (it's a security action): if the save fails, the
@@ -199,6 +201,8 @@ final class DatabaseSession: ObservableObject {
         Clipboard.shared.clearIfOurs()
         AgentGrants.shared.revokeAll()
         AttachmentSupport.closeAll()
+        ReportMenu.shared.clearAll()           // reports may contain entry details
+        document.forgetPassphrase()            // re-authenticated against the file on unlock
         lockGeneration += 1
         nameWhileLocked = displayName
         db = PasswordDatabase(file: PWSV3File(header: [], records: []))
@@ -210,7 +214,8 @@ final class DatabaseSession: ObservableObject {
 
     func unlock(passphrase: String) throws {
         guard isLocked, let document else { return }
-        guard document.verifyPassphrase(passphrase) else { throw PWSError.wrongPassphrase }
+        do { try document.rememberPassphrase(passphrase) }   // checks it against the file on disk
+        catch PWSError.wrongPassphrase { throw PWSError.wrongPassphrase }
         if let sealed = sealedUnsaved {
             db = try document.unseal(sealed, passphrase: passphrase)
             sealedUnsaved = nil

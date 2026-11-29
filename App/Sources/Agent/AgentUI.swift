@@ -9,17 +9,24 @@ import PasswordSafeCore
 @MainActor
 enum AgentAuthorization {
     struct Decision { var method: String; var grantMinutes: Int? }
+    static var inProgress = false
 
     /// Shows the request, then requires Touch ID / Mac password (or the master password
     /// if LocalAuthentication is unavailable). Returns nil if denied.
     static func ask(request: AgentProtocol.Request, mode: AgentProtocol.Mode, peer: PeerInfo,
                     items: [(name: String, field: String, entry: Entry)], session: DatabaseSession) -> Decision? {
+        // One approval at a time: a second request while a prompt is open is declined
+        // (the client can retry), instead of stacking nested modal prompts.
+        guard !inProgress else { return nil }
+        inProgress = true
+        defer { inProgress = false }
         NSApp.activate(ignoringOtherApps: true)
         let host = HostedSheet()
         var result: (approved: Bool, grant: Int?) = (false, nil)
         let view = AgentRequestView(request: request, mode: mode, peer: peer,
                                     items: items.map { ($0.name, $0.field, $0.entry.group.isEmpty ? $0.entry.title : $0.entry.group + " › " + $0.entry.title) },
-                                    grantsAllowed: AgentGrants.shared.allowed && mode == .inject) { approved, grant in
+                                    grantsAllowed: AgentGrants.shared.allowed && mode == .inject,
+                                    database: session.displayName + (session.url.map { " (\($0.lastPathComponent))" } ?? "")) { approved, grant in
             result = (approved, grant); NSApp.stopModal()
         }
         host.setView(view)
@@ -73,6 +80,7 @@ struct AgentRequestView: View {
     let peer: PeerInfo
     let items: [(name: String, field: String, entry: String)]
     let grantsAllowed: Bool
+    var database: String = ""
     let done: (Bool, Int?) -> Void
     @State private var grant = false
 
@@ -94,6 +102,7 @@ struct AgentRequestView: View {
             }
             GroupBox {
                 VStack(alignment: .leading, spacing: 6) {
+                    row(L("Database"), database)
                     row(L("Requested by"), peer.summary)
                     row(L("Process"), "\(peer.executable) (pid \(peer.pid))")
                     if let r = request.reason, !r.isEmpty { row(L("Reason given"), "“\(r)”") }
@@ -224,6 +233,10 @@ struct AgentAccessView: View {
     @State private var enabled = AgentBridge.shared.isEnabled
     @State private var grantsOn = AppPrefs.shared.boolDefault("AgentGrantsEnabled", false)
     @State private var filter = ""
+    @State private var defaultDB = AgentBridge.defaultDatabasePath ?? ""
+    var openDatabases: [(name: String, path: String)] {
+        AppController.shared.windows.compactMap { wc in wc.session.url.map { (wc.session.displayName + " — " + $0.lastPathComponent, $0.path) } }
+    }
 
     var shown: [AgentAudit.Record] {
         let r = audit.records.reversed()
@@ -240,6 +253,18 @@ struct AgentAccessView: View {
                         .onChange(of: enabled) { AgentBridge.shared.setEnabled(enabled) }
                     Text(L("Every request must be approved here with Touch ID or your password. Only entries you mark with \"Allow AI Agent Access\" can be requested."))
                         .font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Text(L("Default database for AI agents:"))
+                        Picker("", selection: $defaultDB) {
+                            Text(L("Ask agents to name one when several are open")).tag("")
+                            ForEach(openDatabases, id: \.path) { d in Text(d.name).tag(d.path) }
+                            if !defaultDB.isEmpty && !openDatabases.contains(where: { $0.path == defaultDB }) {
+                                Text(URL(fileURLWithPath: defaultDB).lastPathComponent + " " + L("(not open)")).tag(defaultDB)
+                            }
+                        }
+                        .labelsHidden()
+                        .onChange(of: defaultDB) { AgentBridge.defaultDatabasePath = defaultDB.isEmpty ? nil : defaultDB }
+                    }
                     Toggle(L("Offer a 15-minute grant for an exact repeated command (inject only, cleared on lock)"), isOn: $grantsOn)
                         .onChange(of: grantsOn) { AppPrefs.shared.set("AgentGrantsEnabled", grantsOn); if !grantsOn { AgentGrants.shared.revokeAll() } }
                     HStack {
@@ -279,6 +304,7 @@ struct AgentAccessView: View {
                     Text(r.decision ?? "").font(.caption.weight(.semibold))
                         .foregroundStyle(r.decision == "approved" ? .green : (r.decision == "denied" ? .red : .secondary))
                 }.width(min: 60, ideal: 80)
+                TableColumn(L("Database")) { r in Text(r.database ?? "").font(.caption) }.width(min: 70, ideal: 100)
                 TableColumn(L("Entries")) { r in Text((r.entries ?? r.refs ?? []).joined(separator: ", ")).font(.caption) }
                 TableColumn(L("Requested by")) { r in Text(r.process ?? r.client ?? "").font(.caption).help(r.client ?? "") }
                 TableColumn(L("Reason / command")) { r in

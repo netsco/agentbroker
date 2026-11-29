@@ -189,7 +189,7 @@ public struct Entry: Identifiable, Hashable, Sendable {
         let start = raw(FieldType.totpStartTime).flatMap(decodeTime) ?? 0
         let algo = (raw(FieldType.totpConfig)?.first ?? 0) & 0x03
         // Damaged metadata (e.g. a 0-second step) mustn't crash the countdown or codes.
-        guard step > 0, (1...10).contains(digits) else { return nil }
+        guard step > 0, (1...10).contains(digits), start >= 0, start < 1 << 40 else { return nil }
         return TOTPParameters(base32Secret: key, digits: digits, timeStep: step, startTime: start, algorithm: algo)
     }
 

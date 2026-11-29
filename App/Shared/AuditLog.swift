@@ -11,6 +11,8 @@ nonisolated struct AuditRecord: Codable, Identifiable, Hashable, Sendable {
     /// "agent" (default when absent) or "autofill".
     var source: String?
     var event: String
+    /// Which database served the request.
+    var database: String?
     var client: String?
     var process: String?
     var pid: Int32?

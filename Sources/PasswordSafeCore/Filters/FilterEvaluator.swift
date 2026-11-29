@@ -112,8 +112,10 @@ public struct FilterEvaluator {
             case .date:
                 var t1 = row.date1, t2 = row.date2
                 if row.dateType == 1 {
-                    t1 = nowT + Int64(row.num1) * 86400
-                    if row.rule == .between { t2 = nowT + Int64(row.num2) * 86400 }
+                    // Clamp to ±100 years so crafted values can't overflow.
+                    let d1 = Int64(max(-36_500, min(36_500, row.num1))), d2 = Int64(max(-36_500, min(36_500, row.num2)))
+                    t1 = nowT + d1 * 86400
+                    if row.rule == .between { t2 = nowT + d2 * 86400 }
                 }
                 rc = Self.matchesTime(Self.time(pci, ft), t1, t2, row.rule); tests += 1
             case .pwHistory:
@@ -209,7 +211,7 @@ public struct FilterEvaluator {
         guard x != 0, x > n else { return false }
         var tt = time_t(n), st = tm()
         var exp = n
-        if localtime_r(&tt, &st) != nil { st.tm_mday += Int32(days); let r = mktime(&st); exp = r == -1 ? n : Int64(r) }
+        if localtime_r(&tt, &st) != nil { st.tm_mday += Int32(clamping: max(0, min(days, 36_500))); let r = mktime(&st); exp = r == -1 ? n : Int64(r) }
         return x < exp
     }
 
@@ -295,8 +297,10 @@ public struct FilterEvaluator {
                 guard present else { return false }
                 var t1 = row.date1, t2 = row.date2
                 if row.dateType == 1 {
-                    t1 = nowT + Int64(row.num1) * 86400
-                    if row.rule == .between { t2 = nowT + Int64(row.num2) * 86400 }
+                    // Clamp to ±100 years so crafted values can't overflow.
+                    let d1 = Int64(max(-36_500, min(36_500, row.num1))), d2 = Int64(max(-36_500, min(36_500, row.num2)))
+                    t1 = nowT + d1 * 86400
+                    if row.rule == .between { t2 = nowT + d2 * 86400 }
                 }
                 return Self.matchesTime(row.field == .attCTime ? 0 : mtime, t1, t2, row.rule)
             default: return false

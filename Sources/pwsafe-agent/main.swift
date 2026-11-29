@@ -60,10 +60,28 @@ func clientName() -> String {
 
 struct RunResult { var status: Int32; var stdout: String; var stderr: String }
 
+/// Resolves the program to an absolute path (PATH lookup as the shell would), so the user
+/// approves — and a grant binds to — exactly what will run.
+func resolveProgram(_ cmd: [String], cwd: String?) -> [String] {
+    guard let first = cmd.first else { return cmd }
+    let fm = FileManager.default
+    if first.contains("/") {
+        let base = URL(fileURLWithPath: cwd ?? fm.currentDirectoryPath, isDirectory: true)
+        let u = URL(fileURLWithPath: first, relativeTo: base).standardizedFileURL.resolvingSymlinksInPath()
+        return [u.path] + cmd.dropFirst()
+    }
+    for dir in (ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin").split(separator: ":") {
+        let cand = URL(fileURLWithPath: String(dir)).appendingPathComponent(first).resolvingSymlinksInPath()
+        if fm.isExecutableFile(atPath: cand.path) { return [cand.path] + cmd.dropFirst() }
+    }
+    return cmd
+}
+
 func runWithSecrets(_ cmd: [String], env secrets: [String: String], cwd: String?, capture: Bool) throws -> RunResult {
     let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    p.arguments = cmd
+    // Run the resolved program directly (not via /usr/bin/env, which would re-search PATH).
+    p.executableURL = URL(fileURLWithPath: cmd[0])
+    p.arguments = Array(cmd.dropFirst())
     var env = ProcessInfo.processInfo.environment
     for (k, v) in secrets { env[k] = v }
     p.environment = env
@@ -104,9 +122,15 @@ func runWithSecrets(_ cmd: [String], env secrets: [String: String], cwd: String?
                      stderr: AgentProtocol.redact(String(decoding: err, as: UTF8.self), secrets: secrets))
 }
 
+/// `--db NAME` (CLI) / `database` (MCP): which open database to use.
+nonisolated(unsafe) var selectedDatabase: String? = nil
+
 func requestSecrets(_ refs: [String: AgentProtocol.SecretRef], mode: AgentProtocol.Mode, reason: String?, command: [String]?, client: String,
-                    cwd: String? = FileManager.default.currentDirectoryPath) -> AgentProtocol.Response {
-    Bridge.send(.init(op: .secrets, mode: mode, refs: refs, reason: reason, command: command, client: client, cwd: mode == .inject ? cwd : nil))
+                    cwd: String? = FileManager.default.currentDirectoryPath, database: String? = selectedDatabase) -> AgentProtocol.Response {
+    var req = AgentProtocol.Request(op: .secrets, mode: mode, refs: refs, reason: reason, command: command, client: client,
+                                    cwd: mode == .inject ? cwd : nil, database: database)
+    if mode == .inject { req.env = ["PATH": ProcessInfo.processInfo.environment["PATH"] ?? ""] }
+    return Bridge.send(req)
 }
 
 // MARK: - CLI
@@ -114,8 +138,8 @@ func requestSecrets(_ refs: [String: AgentProtocol.SecretRef], mode: AgentProtoc
 func usage() -> Never {
     eprint("""
     usage:
-      pwsafe-agent list
-      pwsafe-agent exec [--reason TEXT] --env NAME=SERVICE[:FIELD] ... -- COMMAND [ARGS...]
+      pwsafe-agent [--db NAME] list
+      pwsafe-agent [--db NAME] exec [--reason TEXT] --env NAME=SERVICE[:FIELD] ... -- COMMAND [ARGS...]
       pwsafe-agent get [--reason TEXT] SERVICE[:FIELD]
       pwsafe-agent mcp
     """)
@@ -124,11 +148,15 @@ func usage() -> Never {
 
 func cliMain() -> Never {
     var args = Array(CommandLine.arguments.dropFirst())
+    // Global option: --db NAME (database name or file name of an open database)
+    if let i = args.firstIndex(of: "--db"), i + 1 < args.count {
+        selectedDatabase = args[i + 1]; args.removeSubrange(i...(i + 1))
+    }
     guard let cmd = args.first else { usage() }
     args.removeFirst()
     switch cmd {
     case "list":
-        let r = Bridge.send(.init(op: .list, client: clientName()))
+        let r = Bridge.send(.init(op: .list, client: clientName(), database: selectedDatabase))
         guard r.status == .ok else { eprint(r.message ?? r.status.rawValue); exit(1) }
         for s in r.services ?? [] {
             print([s.group.isEmpty ? s.name : s.group + "." + s.name, s.url, s.username, s.fields.joined(separator: ",")].joined(separator: "\t"))
@@ -148,8 +176,8 @@ func cliMain() -> Never {
             i += 1
         }
         guard i < args.count, !refs.isEmpty else { usage() }
-        let command = Array(args[(i + 1)...])
-        guard !command.isEmpty else { usage() }
+        let command = resolveProgram(Array(args[(i + 1)...]), cwd: nil)
+        guard !command.isEmpty, command[0].hasPrefix("/") else { eprint("pwsafe-agent: program not found"); exit(127) }
         let r = requestSecrets(refs, mode: .inject, reason: reason, command: command, client: clientName())
         guard r.status == .ok, let values = r.values else { eprint("pwsafe-agent: \(r.message ?? r.status.rawValue)"); exit(77) }
         do { let res = try runWithSecrets(command, env: values, cwd: nil, capture: false); exit(res.status) }
@@ -198,7 +226,7 @@ final class MCPServer {
     nonisolated(unsafe) static let tools: [[String: Any]] = [
         ["name": "list_services",
          "description": "List the Password Safe entries the user has made available to AI agents (names, URLs and usernames only; no secrets).",
-         "inputSchema": ["type": "object", "properties": [:] as [String: Any]]],
+         "inputSchema": ["type": "object", "properties": ["database": ["type": "string", "description": "Which open database (optional)."]] as [String: Any]]],
         ["name": "run_with_secrets",
          "description": "Run a command with secrets from Password Safe injected as environment variables. The user must approve each call in the Password Safe app. Secret values are never returned to you: any occurrence in the command's output is replaced with [REDACTED:NAME]. Prefer this over reveal_secret.",
          "inputSchema": ["type": "object",
@@ -208,12 +236,13 @@ final class MCPServer {
                                     "description": "Environment variable name → \"service\" or \"service:field\". service is an entry title, Group.Title, or a host such as github.com; field is password (default), username, totp, url, email, notes or a custom field name."],
                             "reason": ["type": "string", "description": "Why you need these secrets; shown to the user."],
                             "cwd": ["type": "string", "description": "Working directory (optional)."],
+                            "database": ["type": "string", "description": "Which open database to use (its name or file name). Optional when only one is open or the user chose a default."],
                          ] as [String: Any],
                          "required": ["command", "env", "reason"]] as [String: Any]],
         ["name": "reveal_secret",
          "description": "Return a secret's value to you. Requires a separate, explicit approval by the user and should be avoided: use run_with_secrets instead whenever the secret only needs to be passed to a program.",
          "inputSchema": ["type": "object",
-                         "properties": ["service": ["type": "string"], "field": ["type": "string"], "reason": ["type": "string"]] as [String: Any],
+                         "properties": ["service": ["type": "string"], "field": ["type": "string"], "reason": ["type": "string"], "database": ["type": "string"]] as [String: Any],
                          "required": ["service", "reason"]] as [String: Any]],
     ]
 
@@ -246,19 +275,22 @@ final class MCPServer {
         let client = "pwsafe-agent mcp (\(clientLabel))"
         switch name {
         case "list_services":
-            let r = Bridge.send(.init(op: .list, client: client))
+            let r = Bridge.send(.init(op: .list, client: client, database: a["database"] as? String))
             guard r.status == .ok else { return text(r.message ?? r.status.rawValue, error: true) }
             let lines = (r.services ?? []).map { s in
-                "- \(s.group.isEmpty ? s.name : s.group + "." + s.name)" + (s.url.isEmpty ? "" : "  url: \(s.url)") + (s.username.isEmpty ? "" : "  user: \(s.username)") + "  fields: \(s.fields.joined(separator: ", "))"
+                "- \(s.group.isEmpty ? s.name : s.group + "." + s.name)" + (s.database.map { "  [\($0)]" } ?? "") + (s.url.isEmpty ? "" : "  url: \(s.url)") + (s.username.isEmpty ? "" : "  user: \(s.username)") + "  fields: \(s.fields.joined(separator: ", "))"
             }
             return text(lines.isEmpty ? "No entries are available to agents. Ask the user to allow agent access for the entries you need (in Password Safe: select the entry › Allow AI Agent Access)." : lines.joined(separator: "\n"))
         case "run_with_secrets":
-            guard let command = a["command"] as? [String], !command.isEmpty, let env = a["env"] as? [String: String], !env.isEmpty else {
+            guard let rawCommand = a["command"] as? [String], !rawCommand.isEmpty, let env = a["env"] as? [String: String], !env.isEmpty else {
                 return text("command (array) and env (object) are required", error: true)
             }
+            let command = resolveProgram(rawCommand, cwd: a["cwd"] as? String)
+            guard command[0].hasPrefix("/") else { return text("Program not found: \(rawCommand[0])", error: true) }
             let refs = env.mapValues(AgentProtocol.SecretRef.init(parsing:))
             let cwd = (a["cwd"] as? String) ?? FileManager.default.currentDirectoryPath
-            let r = requestSecrets(refs, mode: .inject, reason: a["reason"] as? String, command: command, client: client, cwd: cwd)
+            let r = requestSecrets(refs, mode: .inject, reason: a["reason"] as? String, command: command, client: client, cwd: cwd,
+                                   database: a["database"] as? String)
             guard r.status == .ok, let values = r.values else { return text("Not authorised: \(r.message ?? r.status.rawValue)", error: true) }
             do {
                 let res = try runWithSecrets(command, env: values, cwd: cwd, capture: true)
@@ -270,7 +302,8 @@ final class MCPServer {
         case "reveal_secret":
             guard let service = a["service"] as? String else { return text("service is required", error: true) }
             let ref = AgentProtocol.SecretRef(service: service, field: (a["field"] as? String) ?? "password")
-            let r = requestSecrets(["value": ref], mode: .reveal, reason: a["reason"] as? String, command: nil, client: client)
+            let r = requestSecrets(["value": ref], mode: .reveal, reason: a["reason"] as? String, command: nil, client: client,
+                                   database: a["database"] as? String)
             guard r.status == .ok, let v = r.values?["value"] else { return text("Not authorised: \(r.message ?? r.status.rawValue)", error: true) }
             return text(v)
         default:

@@ -93,6 +93,7 @@ import PasswordSafeCore
 
     /// Writes with owner-only permissions from creation (via a 0600 temp file and rename).
     static func write(_ data: Data, to url: URL) throws {
+        try DatabaseDocument.checkExportDestination(url, allowOverwritingClosedDatabase: false)
         let dir = url.deletingLastPathComponent()
         let tmp = dir.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString).tmp")
         let fd = Darwin.open(tmp.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)

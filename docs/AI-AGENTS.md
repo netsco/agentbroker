@@ -19,6 +19,14 @@ The CLI is bundled at `Password Safe.app/Contents/MacOS/pwsafe-agent`.
 MCP (Claude Code): `claude mcp add password-safe -- "/Applications/Password Safe.app/Contents/MacOS/pwsafe-agent" mcp`
 Tools: `list_services`, `run_with_secrets` (inject; output is redacted), `reveal_secret` (discouraged).
 
+## Several databases open
+Requests are served from: the database the request names (`pwsafe-agent --db NAME …`,
+or the `database` argument of the MCP tools; NAME = database name or file name), else the
+**default database for AI agents** chosen in Manage › AI Agent Access…, else the only open
+database. With several open and neither given, the request is refused with an explanation —
+it never silently uses whichever window is in front. Every prompt and log record shows the
+database.
+
 References are `service[:field]`: service = entry title, `Group.Title`, or a host
 (`github.com`, also matching subdomains); field = password (default), username,
 totp, url, email, notes, `field=<custom field name>`.

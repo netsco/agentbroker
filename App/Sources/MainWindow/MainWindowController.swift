@@ -405,6 +405,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Asks to save unsaved changes. Returns false to cancel.
     func confirmClose() -> Bool {
+        if session.hasLockedUnsavedChanges {
+            let a = NSAlert()
+            a.messageText = String(format: L("%@ is locked with changes that couldn't be saved."), session.displayName)
+            a.informativeText = L("Unlock it to save them, or discard them. They're kept encrypted until then.")
+            a.addButton(withTitle: L("Unlock…")); a.addButton(withTitle: L("Cancel")); a.addButton(withTitle: L("Discard Changes"))
+            a.buttons[2].hasDestructiveAction = true
+            switch a.runModal() {
+            case .alertFirstButtonReturn: window?.makeKeyAndOrderFront(nil); unlockPrompt(); return false
+            case .alertThirdButtonReturn: return true
+            default: return false
+            }
+        }
         guard session.isDirty, !session.isLocked, !session.isReadOnly else { return true }
         let a = NSAlert()
         a.messageText = String(format: L("Do you want to save changes to the password database: %@?"), session.displayName)
