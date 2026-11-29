@@ -160,15 +160,20 @@ enum AboutPanel {
     }
 }
 
-/// Shown when no database is open.
+/// Shown when no database is open: a welcome window in the style of Xcode's.
 @MainActor
 enum StartPanel {
     private static var wc: NSWindowController?
     static func show() {
         if wc == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 300), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            w.title = "Password Safe"; w.isReleasedWhenClosed = false
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 420),
+                             styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+            w.title = "Password Safe"; w.titleVisibility = .hidden; w.titlebarAppearsTransparent = true
+            w.isMovableByWindowBackground = true; w.isReleasedWhenClosed = false
+            w.standardWindowButton(.miniaturizeButton)?.isHidden = true
+            w.standardWindowButton(.zoomButton)?.isHidden = true
             w.contentViewController = NSHostingController(rootView: StartView())
+            w.setContentSize(NSSize(width: 700, height: 420))
             wc = NSWindowController(window: w)
             w.center()
         }
@@ -178,23 +183,117 @@ enum StartPanel {
 }
 
 struct StartView: View {
+    @State private var recent: [URL] = RecentDatabases.shared.urls
+    @State private var selection: URL?
+
     var body: some View {
-        VStack(spacing: 16) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 96, height: 96)
-            Text("Password Safe").font(.title)
-            HStack(spacing: 12) {
-                Button(L("Open…")) { AppController.shared.openDocument(nil) }.keyboardShortcut("o")
-                Button(L("New…")) { AppController.shared.newDocument(nil) }.keyboardShortcut("n")
-            }.controlSize(.large)
-            let recent = Array(RecentDatabases.shared.urls.prefix(6))
-            if !recent.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(L("Recent")).font(.caption).foregroundStyle(.secondary)
-                    ForEach(recent, id: \.self) { u in
-                        Button(u.lastPathComponent) { AppController.shared.open(url: u) }.buttonStyle(.link).help(u.path)
-                    }
+        HStack(spacing: 0) {
+            welcome.frame(width: 400)
+            Divider().ignoresSafeArea()
+            recentList.frame(maxWidth: .infinity)
+        }
+        .frame(width: 700, height: 420)
+        .ignoresSafeArea()
+        .onReceive(NotificationCenter.default.publisher(for: .recentChanged)) { _ in recent = RecentDatabases.shared.urls }
+    }
+
+    private var version: String {
+        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        return String(format: L("Version %@"), v)
+    }
+
+    private var welcome: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 36)
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 128, height: 128)
+            Text("Password Safe").font(.system(size: 30, weight: .semibold)).padding(.top, 6)
+            Text(version).font(.callout).foregroundStyle(.secondary).padding(.top, 2)
+            Spacer(minLength: 24)
+            VStack(spacing: 6) {
+                StartAction(symbol: "folder", title: L("Open Database…"), subtitle: L("Open an existing Password Safe database"), shortcut: "o") {
+                    DispatchQueue.main.async { AppController.shared.openDocument(nil) }
+                }
+                StartAction(symbol: "plus.square", title: L("Create New Database…"), subtitle: L("Start a new, empty password database"), shortcut: "n") {
+                    DispatchQueue.main.async { AppController.shared.newDocument(nil) }
                 }
             }
-        }.padding(30).frame(minWidth: 420, minHeight: 300)
+            .padding(.horizontal, 44)
+            Spacer(minLength: 36)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.background)
+    }
+
+    private var recentList: some View {
+        Group {
+            if recent.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "clock").font(.system(size: 28)).foregroundStyle(.tertiary)
+                    Text(L("No Recent Databases")).font(.headline).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(recent, id: \.self, selection: $selection) { u in
+                    RecentRow(url: u)
+                        .contextMenu {
+                            Button(L("Open")) { AppController.shared.open(url: u) }
+                            Button(L("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([u]) }
+                        }
+                }
+                .listStyle(.sidebar)
+                .scrollContentBackground(.hidden)
+                .contextMenu(forSelectionType: URL.self) { _ in } primaryAction: { urls in
+                    if let u = urls.first { AppController.shared.open(url: u) }
+                }
+                .onKeyPress(.return) {
+                    if let u = selection { AppController.shared.open(url: u); return .handled }
+                    return .ignored
+                }
+                .padding(.top, 28)
+            }
+        }
+        .background(.regularMaterial)
+    }
+}
+
+private struct StartAction: View {
+    let symbol: String, title: String, subtitle: String, shortcut: KeyEquivalent
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol).font(.system(size: 18)).frame(width: 26).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.system(size: 13, weight: .semibold))
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 8).fill(hover ? Color.primary.opacity(0.07) : Color.primary.opacity(0.035)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut(shortcut)
+        .onHover { hover = $0 }
+    }
+}
+
+private struct RecentRow: View {
+    let url: URL
+    private var folder: String { (url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 32, height: 32)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(url.deletingPathExtension().lastPathComponent).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text(folder).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+        }
+        .padding(.vertical, 3)
+        .help(url.path)
     }
 }

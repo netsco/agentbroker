@@ -94,6 +94,13 @@ final class AppController: NSObject {
         if let existing = windows.first(where: { $0.session.url?.standardizedFileURL.path == url.standardizedFileURL.path }) {
             existing.window?.makeKeyAndOrderFront(nil); return
         }
+        // Run the modal on a fresh run-loop pass: when the request comes from a SwiftUI
+        // click (start window, recent list) a nested modal inside that event leaves
+        // the dialog's own SwiftUI buttons unresponsive.
+        DispatchQueue.main.async { self.presentOpen(url: url, readOnly: readOnly) }
+    }
+
+    private func presentOpen(url: URL, readOnly: Bool?) {
         StartPanel.close()
         let ro = readOnly ?? (AppPrefs.shared.bool("DefaultOpenRO") || LaunchOptions.readOnly)
         MasterPasswordPanel.presentModal(mode: .open(url: url, readOnly: ro)) { [weak self] result in

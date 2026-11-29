@@ -28,9 +28,15 @@ nonisolated enum AutoFillShared {
 
     // MARK: Master password in the keychain, gated by Touch ID (optional)
 
+    /// Touch ID present and enrolled. Without it (e.g. a Mac mini with no Touch ID keyboard)
+    /// the stored passphrase is protected by user presence instead: login password or Apple Watch.
+    static var biometricsAvailable: Bool {
+        LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+    }
+
     static func storePassphrase(_ p: String, for fileUUID: String) throws {
         var err: Unmanaged<CFError>?
-        guard let ac = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .biometryCurrentSet, &err) else {
+        guard let ac = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, biometricsAvailable ? .biometryCurrentSet : .userPresence, &err) else {
             throw err!.takeRetainedValue() as Error
         }
         deletePassphrase(for: fileUUID)

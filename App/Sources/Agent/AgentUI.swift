@@ -19,7 +19,16 @@ enum AgentAuthorization {
         // (the client can retry), instead of stacking nested modal prompts.
         guard !inProgress else { return nil }
         inProgress = true
-        defer { inProgress = false }
+        // Hand focus back to whatever the user was in (Safari, Terminal…) once the
+        // request is answered, so the app doesn't stay in front of it.
+        let previous = NSWorkspace.shared.frontmostApplication
+        defer {
+            inProgress = false
+            if let previous, previous != NSRunningApplication.current, !previous.isTerminated {
+                NSApp.yieldActivation(to: previous)
+                previous.activate()
+            }
+        }
         NSApp.activate(ignoringOtherApps: true)
         let host = HostedSheet()
         var result: (approved: Bool, grant: Int?) = (false, nil)
@@ -63,13 +72,23 @@ enum AgentAuthorization {
         let ctx = LAContext()
         var err: NSError?
         guard ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &err) else { return nil }
-        final class State: @unchecked Sendable { var success = false; var done = false }
-        let st = State()
-        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in
-            DispatchQueue.main.async { st.success = ok; st.done = true }
+        // The reply arrives on a LocalAuthentication thread. It must not hop to the main
+        // queue: this often runs inside a main-queue block (agent/AutoFill requests), so a
+        // queued block would never run and the app would hang. Poll a locked flag instead,
+        // and keep dispatching AppKit events so the app stays responsive meanwhile.
+        final class State: @unchecked Sendable {
+            private let lock = NSLock(); private var _done = false; private var _ok = false
+            func finish(_ ok: Bool) { lock.lock(); _ok = ok; _done = true; lock.unlock() }
+            var result: (done: Bool, ok: Bool) { lock.lock(); defer { lock.unlock() }; return (_done, _ok) }
         }
-        while !st.done { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
-        guard st.success else { return nil }
+        let st = State()
+        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in st.finish(ok) }
+        while !st.result.done {
+            if let e = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) {
+                NSApp.sendEvent(e)
+            }
+        }
+        guard st.result.ok else { return nil }
         return ctx.biometryType == .touchID ? "touch-id/password" : "device-password"
     }
 }

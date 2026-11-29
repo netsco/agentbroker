@@ -2,8 +2,8 @@ import AuthenticationServices
 import SwiftUI
 import PasswordSafeCore
 
-/// AutoFill credential provider: Safari, Chrome (with "AutoFill passwords and
-/// passkeys" set to use macOS) and apps ask this extension for logins.
+/// AutoFill credential provider: Safari and native apps ask this extension for
+/// logins (Chrome and Edge on macOS use their own password managers instead).
 /// The extension never caches secrets: each request unlocks the encrypted mirror
 /// of the database (master password, or Touch ID if the user enabled it).
 final class CredentialProviderViewController: ASCredentialProviderViewController {
@@ -18,11 +18,15 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             self?.extensionContext.completeRequest(withSelectedCredential: ASPasswordCredential(user: user, password: password), completionHandler: nil)
         }
         let host = NSHostingView(rootView: PickerView(model: model))
-        host.frame = NSRect(x: 0, y: 0, width: 460, height: 420)
+        host.frame = NSRect(origin: .zero, size: Self.listSize)
         view = host
     }
 
+    private static let listSize = NSSize(width: 460, height: 420)
+    private static let compactSize = NSSize(width: 380, height: 120)
+
     override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
+        preferredContentSize = Self.listSize
         model.hosts = serviceIdentifiers.compactMap { id in
             id.type == .URL ? AutoFillShared.host(id.identifier) : id.identifier.lowercased()
         }
@@ -31,6 +35,11 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     /// Called when the user picks one of our suggestions in the QuickType bar.
     override func prepareInterfaceToProvideCredential(for credentialIdentity: ASPasswordCredentialIdentity) {
+        // A login was already chosen in Safari's list: show a small "waiting for approval"
+        // panel rather than the full picker.
+        model.compact = true
+        preferredContentSize = Self.compactSize
+        (view as? NSHostingView<PickerView>)?.setFrameSize(Self.compactSize)
         model.preselect = credentialIdentity.recordIdentifier.flatMap(UUID.init(uuidString:))
         model.hosts = [AutoFillShared.host(credentialIdentity.serviceIdentifier.identifier) ?? credentialIdentity.serviceIdentifier.identifier]
         model.start()
@@ -74,6 +83,10 @@ final class PickerModel: ObservableObject {
     /// Entries offered by the running app (no secrets); non-nil means "use the app's approval flow".
     @Published var remote: [AgentProtocol.ServiceInfo]?
     @Published var waiting = false
+    /// Showing the compact panel for a login picked in Safari's list.
+    @Published var compact = false
+    /// Name of the login being approved, for the compact panel.
+    @Published var pendingName = ""
 
     /// Prefer the app: same per-request approval and access log as AI agents.
     /// Falls back to unlocking here if the app isn't running or the database is locked.
@@ -82,7 +95,9 @@ final class PickerModel: ObservableObject {
         DispatchQueue.global().async {
             let r = BridgeClient.send(req, timeout: 10)
             DispatchQueue.main.async {
-                if let r, r.status == .ok, let list = r.services, !list.isEmpty {
+                // The app answered: use its approval flow even with no match for this site,
+                // so the user can search the database from here.
+                if let r, r.status == .ok, let list = r.services {
                     self.remote = list
                     if let p = self.preselect, let s = list.first(where: { $0.id == p.uuidString }) { self.pickRemote(s) }
                 } else {
@@ -92,8 +107,28 @@ final class PickerModel: ObservableObject {
         }
     }
 
+    /// Results of searching the whole database through the app (names only, no secrets).
+    @Published var searchResults: [AgentProtocol.ServiceInfo] = []
+    private var searchSeq = 0
+
+    func searchRemote(_ text: String) {
+        searchSeq += 1
+        let seq = searchSeq
+        let q = text.trimmingCharacters(in: .whitespaces)
+        guard q.count >= 2 else { searchResults = []; return }
+        let req = AgentProtocol.Request(op: .autofillSearch, client: "AutoFill", hosts: hosts, query: q)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) {
+            let r = BridgeClient.send(req, timeout: 10)
+            DispatchQueue.main.async {
+                guard seq == self.searchSeq else { return }   // a newer search superseded this one
+                self.searchResults = r?.services ?? []
+            }
+        }
+    }
+
     func pickRemote(_ s: AgentProtocol.ServiceInfo) {
         waiting = true
+        pendingName = [s.name, s.username].filter { !$0.isEmpty }.joined(separator: " — ")
         let req = AgentProtocol.Request(op: .autofill, mode: .autofill, client: "AutoFill", hosts: hosts, entryID: s.id)
         DispatchQueue.global().async {
             let r = BridgeClient.send(req)
@@ -102,8 +137,10 @@ final class PickerModel: ObservableObject {
                 if let r, r.status == .ok, let u = r.values?["username"], let p = r.values?["password"] {
                     self.complete(u, p)          // the app logged it
                 } else if let r, r.status == .denied {
+                    self.compact = false
                     self.error = r.message ?? "Denied"
                 } else {
+                    self.compact = false
                     self.remote = nil            // app went away / locked: unlock here instead
                     self.tryBiometricUnlock()
                 }
@@ -158,9 +195,36 @@ struct PickerView: View {
     @State private var pass = ""
 
     var body: some View {
+        if model.compact && model.error.isEmpty { waitingPanel } else { fullPanel }
+    }
+
+    /// The containing app's icon (the extension has none of its own).
+    private static let appIcon: NSImage = NSWorkspace.shared.icon(forFile:
+        Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path)
+
+    private var waitingPanel: some View {
+        HStack(alignment: .center, spacing: 14) {
+            Image(nsImage: Self.appIcon).resizable().frame(width: 48, height: 48)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(NSLocalizedString("Approve in Password Safe", comment: "")).font(.headline)
+                Text(model.pendingName.isEmpty ? model.hosts.joined(separator: ", ") : model.pendingName)
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(NSLocalizedString("Waiting for your approval…", comment: "")).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            Button(NSLocalizedString("Cancel", comment: "")) { model.cancel() }.keyboardShortcut(.cancelAction)
+        }
+        .padding(18)
+        .frame(width: 380, height: 120)
+    }
+
+    private var fullPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Image(systemName: "lock.shield").font(.title2).foregroundStyle(.tint)
+                Image(nsImage: Self.appIcon).resizable().frame(width: 22, height: 22)
                 Text("Password Safe").font(.headline)
                 Spacer()
                 if !model.hosts.isEmpty { Text(model.hosts.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary) }
@@ -169,14 +233,26 @@ struct PickerView: View {
                 Text(model.waiting ? NSLocalizedString("Approve the request in Password Safe…", comment: "")
                                    : NSLocalizedString("Choose a login. Password Safe will ask you to approve it.", comment: ""))
                     .font(.caption).foregroundStyle(.secondary)
+                TextField(NSLocalizedString("Search all entries", comment: ""), text: $model.search)
+                    .textFieldStyle(.roundedBorder)
+                    .onChange(of: model.search) { _, q in model.searchRemote(q) }
                 if !model.error.isEmpty { Text(model.error).foregroundStyle(.red).font(.caption) }
-                List(list, id: \.self) { s in
-                    Button { model.pickRemote(s) } label: {
-                        VStack(alignment: .leading) {
-                            Text(s.name).font(.body)
-                            Text([s.username, AutoFillShared.host(s.url) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }.buttonStyle(.plain).disabled(model.waiting)
+                let searching = model.search.trimmingCharacters(in: .whitespaces).count >= 2
+                let shown = searching ? model.searchResults : list
+                if shown.isEmpty {
+                    Text(searching ? NSLocalizedString("No matching entries.", comment: "")
+                                   : NSLocalizedString("No saved login for this website. Search to use another entry.", comment: ""))
+                        .font(.callout).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List(shown, id: \.self) { s in
+                        Button { model.pickRemote(s) } label: {
+                            VStack(alignment: .leading) {
+                                Text(s.group.isEmpty ? s.name : s.group + " › " + s.name).font(.body)
+                                Text([s.username, AutoFillShared.host(s.url) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.buttonStyle(.plain).disabled(model.waiting)
+                    }
                 }
                 HStack { Spacer(); Button(NSLocalizedString("Cancel", comment: "")) { model.cancel() }.keyboardShortcut(.cancelAction) }
             } else if model.db == nil {

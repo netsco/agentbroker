@@ -1,5 +1,6 @@
 import AppKit
 import AuthenticationServices
+import OSLog
 import PasswordSafeCore
 
 /// App side of AutoFill: keeps the encrypted mirror in the app-group container
@@ -65,7 +66,7 @@ final class AutoFillManager {
         a.addButton(withTitle: L("Turn Off AutoFill"))
         a.addButton(withTitle: L("Cancel"))
         a.showsSuppressionButton = true
-        a.suppressionButton?.title = L("Unlock AutoFill with Touch ID")
+        a.suppressionButton?.title = AutoFillShared.biometricsAvailable ? L("Unlock AutoFill with Touch ID") : L("Unlock AutoFill with your login password (no Touch ID found)")
         switch a.runModal() {
         case .alertFirstButtonReturn:
             databasePath = s.url?.path
@@ -80,11 +81,52 @@ final class AutoFillManager {
                     catch { Alerts.error(L("Couldn't enable Touch ID unlock"), info: error.localizedDescription) }
                 }
             }
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Passwords-Settings.extension")!)
+            requestProviderEnabled()
         case .alertSecondButtonReturn:
             turnOff()
         default: break
         }
+    }
+
+    /// Asks macOS to turn Password Safe on as an AutoFill provider (macOS 15+ shows its own
+    /// prompt) and tells the user where things stand.
+    func requestProviderEnabled() {
+        ASCredentialIdentityStore.shared.getState { state in
+            let enabled = state.isEnabled
+            Task { @MainActor in
+                Self.log.notice("AutoFill provider state: \(enabled ? "enabled" : "disabled", privacy: .public)")
+                if enabled {
+                    Alerts.info(L("AutoFill is on."), info: L("Safari and other apps can now offer logins from this database."))
+                    return
+                }
+                if #available(macOS 15.0, *) {
+                    ASSettingsHelper.requestToTurnOnCredentialProviderExtension { ok in
+                        Task { @MainActor in
+                            Self.log.notice("AutoFill enable request result: \(ok ? "enabled" : "not enabled", privacy: .public)")
+                            if ok { self.republish() } else { self.explainSettings() }
+                        }
+                    }
+                } else {
+                    self.explainSettings()
+                }
+            }
+        }
+    }
+
+    private static let log = Logger(subsystem: "org.pwsafe.mac", category: "autofill")
+
+    private func explainSettings() {
+        let a = NSAlert()
+        a.messageText = L("Turn on Password Safe in AutoFill settings")
+        a.informativeText = L("macOS hasn't enabled Password Safe for AutoFill yet. In System Settings › General › AutoFill & Passwords, switch on Password Safe under “AutoFill from”.")
+        a.addButton(withTitle: L("Open System Settings")); a.addButton(withTitle: L("Later"))
+        if a.runModal() == .alertFirstButtonReturn {
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Passwords-Settings.extension")!)
+        }
+    }
+
+    private func republish() {
+        for w in AppController.shared.windows where isAutoFillDatabase(w.session) { sessionUpdated(w.session) }
     }
 
     func turnOff() {

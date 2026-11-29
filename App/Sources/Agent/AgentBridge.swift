@@ -116,7 +116,7 @@ final class AgentBridge {
     }
 
     func handle(_ req: AgentProtocol.Request, peer: PeerInfo) -> AgentProtocol.Response {
-        if req.op == .autofillList || req.op == .autofill { return handleAutoFill(req, peer: peer) }
+        if [.autofillList, .autofill, .autofillSearch].contains(req.op) { return handleAutoFill(req, peer: peer) }
         guard isEnabled else {
             return .init(status: .denied, message: "AI agent access is turned off in Password Safe (Manage › AI Agent Access…).")
         }
@@ -136,7 +136,7 @@ final class AgentBridge {
         switch req.op {
         case .hello:
             return .init(status: .ok, message: "Password Safe agent bridge v\(AgentProtocol.version)")
-        case .autofillList, .autofill:
+        case .autofillList, .autofill, .autofillSearch:
             return .init(status: .error, message: "unreachable")
         case .list:
             logRecord(.init(event: "list", peer: peer, req: req, decision: "allowed"))
@@ -315,7 +315,7 @@ extension AgentBridge {
     /// database (all its entries), lists candidates without secrets, and releases one
     /// entry's username + password only after the same per-request approval.
     func handleAutoFill(_ req: AgentProtocol.Request, peer: PeerInfo) -> AgentProtocol.Response {
-        var rec = AuditRecord(event: req.op == .autofillList ? "autofill-list" : "autofill", peer: peer, req: req)
+        var rec = AuditRecord(event: req.op == .autofillList ? "autofill-list" : (req.op == .autofillSearch ? "autofill-search" : "autofill"), peer: peer, req: req)
         rec.source = "autofill"
         rec.refs = req.hosts
         guard peer.isOurAutoFillExtension else {
@@ -330,29 +330,46 @@ extension AgentBridge {
         guard !s.isLocked else { return .init(status: .locked, message: "locked") }
         rec.database = s.displayName
         let hosts = req.hosts ?? []
+        func info(_ e: Entry) -> AgentProtocol.ServiceInfo {
+            let r = s.db.base(of: e).flatMap { b -> Entry? in if case .shortcut = e.kind { b } else { nil } } ?? e
+            return .init(id: e.uuid.uuidString, name: e.title, group: e.group, url: r.url, username: r.username, fields: ["username", "password"])
+        }
         switch req.op {
+        case .autofillSearch:
+            // The user typed a search in the AutoFill panel: names, usernames and sites
+            // only (never secrets), capped, and every search is logged.
+            let q = (req.query ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard q.count >= 2 else { return .init(status: .ok, services: []) }
+            let hits = s.db.entries.filter { e in
+                let r = info(e)
+                return [r.name, r.group, r.username, r.url].contains { $0.lowercased().contains(q) }
+            }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            .prefix(25)
+            rec.decision = "listed"; rec.detail = "search “\(q)”: \(hits.count) entries"
+            AgentAudit.shared.record(rec)
+            return .init(status: .ok, services: hits.map(info))
         case .autofillList:
             // Only entries matching the requesting site; never the whole database.
             let pool = AutoFillShared.matches(s.db, serviceHosts: hosts)
             rec.decision = "listed"; rec.detail = "\(pool.count) matching entries"
             AgentAudit.shared.record(rec)
-            return .init(status: .ok, services: pool.map { e in
-                let r = s.db.base(of: e).flatMap { b -> Entry? in if case .shortcut = e.kind { b } else { nil } } ?? e
-                return .init(id: e.uuid.uuidString, name: e.title, group: e.group, url: r.url, username: r.username, fields: ["username", "password"])
-            })
+            return .init(status: .ok, services: pool.map(info))
         default:
             guard let id = req.entryID.flatMap(UUID.init(uuidString:)), let e = s.entry(id) else {
                 return .init(status: .notFound, message: "No such entry.")
             }
             let title = e.group.isEmpty ? e.title : e.group + "." + e.title
             let generation = s.lockGeneration
-            guard AutoFillShared.matches(s.db, serviceHosts: hosts).contains(where: { $0.uuid == e.uuid }) else {
-                rec.decision = "rejected"; rec.entries = [title]; rec.detail = "entry doesn't match the requesting site"
-                AgentAudit.shared.record(rec)
-                return .init(status: .denied, message: "That entry isn't for this website.")
-            }
+            // A login saved for another site may be filled (found by searching), but the
+            // approval says so plainly and the log records it.
+            let matchesSite = AutoFillShared.matches(s.db, serviceHosts: hosts).contains(where: { $0.uuid == e.uuid })
+            if !matchesSite { rec.detail = "entry doesn't match the requesting site" }
+            let savedFor = AutoFillShared.host(info(e).url) ?? L("no website")
+            let site = hosts.joined(separator: ", ")
+                + (matchesSite ? "" : "  ⚠︎ " + String(format: L("this login is saved for %@"), savedFor))
             guard let decision = AgentAuthorization.ask(request: req, mode: .autofill, peer: peer,
-                                                        items: [(hosts.joined(separator: ", "), "username and password", e)], session: s) else {
+                                                        items: [(site, "username and password", e)], session: s) else {
                 rec.decision = "denied"; rec.entries = [title]; AgentAudit.shared.record(rec)
                 return .init(status: .denied, message: "The user denied the request.")
             }

@@ -45,7 +45,7 @@ public enum AgentProtocol {
     }
 
     public struct Request: Codable, Sendable {
-        public enum Op: String, Codable, Sendable { case hello, list, secrets, autofillList, autofill }
+        public enum Op: String, Codable, Sendable { case hello, list, secrets, autofillList, autofill, autofillSearch }
         public var v = AgentProtocol.version
         public var op: Op
         public var mode: Mode?
@@ -66,11 +66,15 @@ public enum AgentProtocol {
         /// AutoFill: the sites asking (domains) and the chosen entry.
         public var hosts: [String]?
         public var entryID: String?
+        /// AutoFill search: text to look for in titles, usernames, URLs and groups.
+        public var query: String?
 
         public init(op: Op, mode: Mode? = nil, refs: [String: SecretRef]? = nil, reason: String? = nil, command: [String]? = nil,
-                    client: String? = nil, hosts: [String]? = nil, entryID: String? = nil, cwd: String? = nil, database: String? = nil) {
+                    client: String? = nil, hosts: [String]? = nil, entryID: String? = nil, cwd: String? = nil, database: String? = nil,
+                    query: String? = nil) {
             self.op = op; self.mode = mode; self.refs = refs; self.reason = reason; self.command = command; self.client = client
             self.hosts = hosts; self.entryID = entryID; self.cwd = cwd; self.database = database
+            self.query = query
         }
     }
 
