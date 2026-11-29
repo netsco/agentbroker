@@ -77,6 +77,12 @@ func host(of origin: String?) -> String? {
     return h
 }
 
+/// scheme://host[:port], lower-cased, as shown to the user.
+func canonicalOrigin(_ origin: String?) -> String? {
+    guard let o = origin, let u = URL(string: o), let scheme = u.scheme?.lowercased(), let h = u.host?.lowercased() else { return nil }
+    return "\(scheme)://\(h)" + (u.port.map { ":\($0)" } ?? "")
+}
+
 func handle(_ m: Message) -> Reply {
     guard let site = host(of: m.origin) else {
         return Reply(id: m.id, status: "error", message: "Password Safe only fills logins on web pages.")
@@ -92,6 +98,7 @@ func handle(_ m: Message) -> Reply {
     var req = AgentProtocol.Request(op: op, mode: .autofill, client: "Browser extension", hosts: [site],
                                     entryID: m.entryID, database: m.database, query: m.query)
     req.username = m.username
+    req.origin = canonicalOrigin(m.origin)
     let r = AgentClient.send(req, notRunning: "Password Safe isn't running. Open it and unlock a database.")
     return Reply(id: m.id, status: r.status.rawValue, message: r.message, services: r.services, values: r.values)
 }

@@ -26,13 +26,21 @@ enum BrowserExtensionSetup {
     private static var appSupport: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     }
-    /// Where the unpacked extension lives (stable, so the browser keeps loading it).
+    /// The unpacked extension is loaded straight from inside the signed app. macOS protects
+    /// signed apps from being modified by other programs (App Management), so its scripts
+    /// can't be swapped the way a copy in a user-writable folder could; app updates update it.
     static var extensionFolder: URL {
-        appSupport.appendingPathComponent("Password Safe/Browser Extension", isDirectory: true)
+        Bundle.main.resourceURL!.appendingPathComponent("extension", isDirectory: true)
     }
-    /// The Firefox build (same scripts, Firefox manifest).
+    /// The Firefox build (same scripts, Firefox manifest), made at build time.
     static var firefoxFolder: URL {
-        appSupport.appendingPathComponent("Password Safe/Browser Extension (Firefox)", isDirectory: true)
+        Bundle.main.resourceURL!.appendingPathComponent("extension-firefox", isDirectory: true)
+    }
+    /// Earlier versions copied the extension here; that copy was writable by any program.
+    private static var oldFolders: [URL] {
+        ["Browser Extension", "Browser Extension (Firefox)"].map {
+            appSupport.appendingPathComponent("Password Safe/\($0)", isDirectory: true)
+        }
     }
     static func installed(_ b: Browser) -> Bool {
         b.appBundleIDs.contains { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }
@@ -57,7 +65,7 @@ enum BrowserExtensionSetup {
             try manifest(firefox: b.isFirefox).write(to: url, options: .atomic)
             done.append(b.name)
         }
-        try copyExtension()
+        try removeOldCopies()
         AgentBridge.browserExtensionEnabled = true
         if log { AuditLog.append(AuditRecord(source: "browser", event: "browser-extension-enabled", detail: done.joined(separator: ", "))) }
         return done
@@ -75,31 +83,9 @@ enum BrowserExtensionSetup {
         AuditLog.append(AuditRecord(source: "browser", event: "browser-extension-disabled"))
     }
 
-    /// Replaces the folder's contents with the copy bundled in this app (so an app update
-    /// updates the extension; the browser picks it up on its next reload).
-    private static func copyExtension() throws {
-        guard let src = Bundle.main.url(forResource: "extension", withExtension: nil) else {
-            throw NSError(domain: "PasswordSafe", code: 1, userInfo: [NSLocalizedDescriptionKey: L("The extension is missing from the app.")])
-        }
-        try install(src, to: extensionFolder) { dir in
-            try? FileManager.default.removeItem(at: dir.appendingPathComponent("manifest.firefox.json"))
-        }
-        try install(src, to: firefoxFolder) { dir in
-            let fm = FileManager.default
-            try fm.removeItem(at: dir.appendingPathComponent("manifest.json"))
-            try fm.moveItem(at: dir.appendingPathComponent("manifest.firefox.json"), to: dir.appendingPathComponent("manifest.json"))
-        }
-    }
-
-    private static func install(_ src: URL, to dst: URL, adjust: (URL) throws -> Void) throws {
-        let fm = FileManager.default
-        try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let tmp = dst.deletingLastPathComponent().appendingPathComponent("." + dst.lastPathComponent + ".new")
-        try? fm.removeItem(at: tmp)
-        try fm.copyItem(at: src, to: tmp)
-        try adjust(tmp)
-        if fm.fileExists(atPath: dst.path) { _ = try fm.replaceItemAt(dst, withItemAt: tmp) }
-        else { try fm.moveItem(at: tmp, to: dst) }
+    /// Removes the old, user-writable copies (the browser must load the in-app folder instead).
+    private static func removeOldCopies() throws {
+        for u in oldFolders { try? FileManager.default.removeItem(at: u) }
     }
 
     static func show() { BrowserExtensionWindow.show() }

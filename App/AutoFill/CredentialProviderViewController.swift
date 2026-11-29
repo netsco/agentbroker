@@ -14,6 +14,11 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             self?.model.log("autofill", decision: "cancelled")
             self?.extensionContext.cancelRequest(withError: NSError(domain: ASExtensionErrorDomain, code: ASExtensionError.userCanceled.rawValue))
         }
+        model.onExpand = { [weak self] in
+            guard let self else { return }
+            self.preferredContentSize = Self.listSize
+            (self.view as? NSHostingView<PickerView>)?.setFrameSize(Self.listSize)
+        }
         model.complete = { [weak self] user, password in
             self?.extensionContext.completeRequest(withSelectedCredential: ASPasswordCredential(user: user, password: password), completionHandler: nil)
         }
@@ -83,8 +88,10 @@ final class PickerModel: ObservableObject {
     /// Entries offered by the running app (no secrets); non-nil means "use the app's approval flow".
     @Published var remote: [AgentProtocol.ServiceInfo]?
     @Published var waiting = false
-    /// Showing the compact panel for a login picked in Safari's list.
-    @Published var compact = false
+    /// Showing the compact panel for a login picked in Safari's list. Leaving it resizes the
+    /// panel back to the full picker (password field, list, search).
+    @Published var compact = false { didSet { if oldValue && !compact { onExpand() } } }
+    var onExpand: () -> Void = {}
     /// Name of the login being approved, for the compact panel.
     @Published var pendingName = ""
 
@@ -100,7 +107,11 @@ final class PickerModel: ObservableObject {
                 if let r, r.status == .ok, let list = r.services {
                     self.remote = list
                     if let p = self.preselect, let s = list.first(where: { $0.id == p.uuidString }) { self.pickRemote(s) }
+                    else { self.compact = false }   // the picked login isn't available: show the list
                 } else {
+                    // The app can't serve it: unlock here, with the full panel (master password
+                    // field) in case Touch ID / the login password isn't available or is cancelled.
+                    self.compact = false
                     self.tryBiometricUnlock()
                 }
             }

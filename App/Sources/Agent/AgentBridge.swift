@@ -117,6 +117,17 @@ final class AgentBridge {
         return .error("Several databases are open. Name one with --db (MCP: database), or ask the user to choose a default in Manage › AI Agent Access….")
     }
 
+    /// SHA-256 of an executable regular file up to 256 MB (memory-mapped); nil otherwise.
+    static func programFingerprint(_ path: String) -> String? {
+        guard path.hasPrefix("/"),
+              let a = try? FileManager.default.attributesOfItem(atPath: path),
+              (a[.type] as? FileAttributeType) == .typeRegular,
+              let size = (a[.size] as? NSNumber)?.intValue, size <= 256 << 20,
+              FileManager.default.isExecutableFile(atPath: path),
+              let d = try? Data(contentsOf: URL(fileURLWithPath: path), options: .alwaysMapped) else { return nil }
+        return SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined()
+    }
+
     static var defaultDatabasePath: String? {
         get { let p = AppPrefs.shared.string("AgentDatabasePath"); return p.isEmpty ? nil : p }
         set { AppPrefs.shared.set("AgentDatabasePath", newValue ?? "") }
@@ -146,6 +157,11 @@ final class AgentBridge {
         case .autofillList, .autofill, .autofillSearch, .autofillCreate:
             return .init(status: .error, message: "unreachable")
         case .list:
+            // Entry names and usernames only go to our own verified pwsafe-agent (CLI or MCP).
+            guard peer.isBundledAgentHelper else {
+                logRecord(.init(event: "list", peer: peer, req: req, decision: "rejected", detail: "requester is not the bundled pwsafe-agent"))
+                return .init(status: .denied, message: "Only Password Safe's pwsafe-agent can list entries.")
+            }
             logRecord(.init(event: "list", peer: peer, req: req, decision: "allowed"))
             return .init(status: .ok, services: allowed.map { e in
                 let r = s.db.base(of: e).flatMap { b -> Entry? in if case .shortcut = e.kind { b } else { nil } } ?? e
@@ -182,8 +198,9 @@ final class AgentBridge {
             // A grant covers exactly: requesting process chain, command, working directory,
             // and each variable name → entry/field.
             // …plus the program's file fingerprint and the PATH it runs with.
-            let programHash = req.command?.first.flatMap { $0.hasPrefix("/") ? (try? Data(contentsOf: URL(fileURLWithPath: $0))) : nil }
-                .map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() } ?? "none"
+            // Grants are inject-only, so only verified inject requests need the fingerprint; it is
+            // taken only for a regular file of sane size (never an arbitrary huge path).
+            let programHash = mode == .inject ? (req.command?.first).flatMap(Self.programFingerprint) ?? "none" : "n/a"
             let grantKey = AgentGrants.Key(client: peer.chainPaths.joined(separator: " ← ") + " cwd=" + (req.cwd ?? "?")
                                             + " PATH=" + (req.env?["PATH"] ?? "?") + " prog=" + programHash,
                                            command: req.command ?? [],
@@ -245,29 +262,39 @@ nonisolated struct PeerInfo: Sendable {
     /// That browser, e.g. "Chrome" or "Edge".
     var browserName: String?
 
-    /// Signed browsers allowed to start the native host: team ID → name.
-    static let browserTeams: [String: String] = [
-        "EQHXZ8M8AV": "Chrome",   // Google
-        "UBF8T346G9": "Edge",     // Microsoft
-        "KL8N8XSYF4": "Brave",    // Brave Software
-        "43AQ936H96": "Firefox",  // Mozilla
+    /// Browsers allowed to start the native host: exact bundle identifier + signing team.
+    /// (A team check alone would also admit the vendor's other programs, e.g. VS Code.)
+    static let browsers: [(name: String, team: String, identifiers: [String])] = [
+        ("Chrome", "EQHXZ8M8AV", ["com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.dev", "com.google.Chrome.canary"]),
+        ("Edge", "UBF8T346G9", ["com.microsoft.edgemac", "com.microsoft.edgemac.Beta", "com.microsoft.edgemac.Dev", "com.microsoft.edgemac.Canary"]),
+        ("Brave", "KL8N8XSYF4", ["com.brave.Browser", "com.brave.Browser.beta", "com.brave.Browser.nightly"]),
+        ("Firefox", "43AQ936H96", ["org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition", "org.mozilla.nightly"]),
     ]
 
-    /// The browser that started `pid`, if its parent is validly signed by a known browser team.
+    /// The browser that started `pid`: its parent must be validly signed as one of `browsers`.
     static func verifiedBrowserParent(of pid: pid_t) -> String? {
-        var info = proc_bsdinfo()
-        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0 else { return nil }
-        let ppid = pid_t(info.pbi_ppid)
+        func parent(_ p: pid_t) -> pid_t? {
+            var info = proc_bsdinfo()
+            guard proc_pidinfo(p, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0 else { return nil }
+            return pid_t(info.pbi_ppid)
+        }
+        // A parent of 1 means the original parent has gone (the child was re-parented).
+        guard let ppid = parent(pid), ppid > 1 else { return nil }
         var code: SecCode?
         guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: ppid] as CFDictionary, [], &code) == errSecSuccess,
               let code else { return nil }
-        for (team, name) in browserTeams {
-            var req: SecRequirement?
-            let text = "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
-            guard SecRequirementCreateWithString(text as CFString, [], &req) == errSecSuccess, let req else { continue }
-            if SecCodeCheckValidity(code, [], req) == errSecSuccess { return name }
+        var found: String?
+        outer: for b in browsers {
+            for id in b.identifiers {
+                var req: SecRequirement?
+                let text = "identifier \"\(id)\" and anchor apple generic and certificate leaf[subject.OU] = \"\(b.team)\""
+                guard SecRequirementCreateWithString(text as CFString, [], &req) == errSecSuccess, let req else { continue }
+                if SecCodeCheckValidity(code, [], req) == errSecSuccess { found = b.name; break outer }
+            }
         }
-        return nil
+        // Still the same parent after the check (it didn't exit and get replaced meanwhile).
+        guard found != nil, parent(pid) == ppid else { return nil }
+        return found
     }
 
     /// True if the peer is exactly the pwsafe-agent binary shipped inside this app (same code
@@ -351,8 +378,11 @@ nonisolated struct PeerInfo: Sendable {
 
 struct PendingCreate {
     let site: String
+    let siteLabel: String
     let username: String
     let session: DatabaseSession
+    let request: AgentProtocol.Request
+    let peer: PeerInfo
     var record: AuditRecord
 }
 
@@ -400,8 +430,26 @@ extension AgentBridge {
             }
             s.perform(L("Add Entry"), touched: [saved.uuid]) { $0.update(saved) }
             wc.reveal(saved.uuid)
-            rec.decision = "created"
             rec.entries = [saved.group.isEmpty ? saved.title : saved.group + "." + saved.title]
+            // An alias or shortcut would hand over an existing entry's password: that needs the
+            // same approval as any fill.
+            if saved.kind != .normal {
+                let base = s.db.base(of: saved)
+                let label = p.siteLabel + "  ⚠︎ " + String(format: L("uses the password of “%@”"), base?.title ?? "?")
+                guard AgentAuthorization.ask(request: p.request, mode: .autofill, peer: p.peer,
+                                             items: [(label, "username and password", saved)], session: s) != nil,
+                      !s.isLocked, let fresh = s.entry(saved.uuid) else {
+                    rec.decision = "created, not released"; rec.detail = "alias/shortcut: release not approved"
+                    AgentAudit.shared.record(rec)
+                    reply(.init(status: .denied, message: "The entry was saved, but its password wasn't released.")); return
+                }
+                rec.detail = "alias/shortcut: release approved"
+                rec.decision = "created"
+                AgentAudit.shared.record(rec)
+                let src = s.db.base(of: fresh).flatMap { b -> Entry? in if case .shortcut = fresh.kind { b } else { nil } } ?? fresh
+                reply(.init(status: .ok, values: ["username": src.username, "password": s.db.resolvedPassword(fresh)])); return
+            }
+            rec.decision = "created"
             AgentAudit.shared.record(rec)
             reply(.init(status: .ok, values: ["username": saved.username, "password": s.db.resolvedPassword(saved)]))
         }
@@ -454,8 +502,13 @@ extension AgentBridge {
             return .init(status: .locked, message: "Open and unlock a database in Password Safe.")
         }
         let hosts = req.hosts ?? []
-        let siteLabel = hosts.joined(separator: ", ")
-            + (peer.isBrowserHost ? " " + String(format: L("(as reported by %@)"), peer.browserName ?? "the browser") : "")
+        // Browser requests show the full origin (scheme and port too), and warn on plain http.
+        var siteLabel = hosts.joined(separator: ", ")
+        if peer.isBrowserHost {
+            let origin = req.origin ?? siteLabel
+            siteLabel = origin + " " + String(format: L("(as reported by %@)"), peer.browserName ?? "the browser")
+            if origin.hasPrefix("http://") { siteLabel += "  ⚠︎ " + L("not a secure (https) page") }
+        }
 
         func resolved(_ s: DatabaseSession, _ e: Entry) -> Entry {
             s.db.base(of: e).flatMap { b -> Entry? in if case .shortcut = e.kind { b } else { nil } } ?? e
@@ -503,7 +556,8 @@ extension AgentBridge {
                 return .init(status: .locked, message: "Open a database that isn't read-only in Password Safe.")
             }
             // Answered asynchronously: the Add Entry window stays open while the user edits.
-            pendingCreate = PendingCreate(site: site, username: req.username ?? "", session: target, record: rec)
+            pendingCreate = PendingCreate(site: site, siteLabel: siteLabel, username: req.username ?? "", session: target,
+                                          request: req, peer: peer, record: rec)
             return .init(status: .ok, message: Self.pendingCreateMarker)
 
         default:
@@ -610,14 +664,23 @@ nonisolated final class AgentConnectionHandler: @unchecked Sendable {
         var token = audit_token_t()
         var tlen = socklen_t(MemoryLayout<audit_token_t>.size)
         let haveToken = getsockopt(c, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &tlen) == 0
+        // The whole request must arrive within 5 seconds (a byte at a time doesn't extend it),
+        // so slow clients can't hold the connection slots.
+        let deadline = Date().addingTimeInterval(5)
         var buf = Data(), chunk = [UInt8](repeating: 0, count: 4096)
         while buf.count < 1_000_000 {
+            let left = deadline.timeIntervalSinceNow
+            guard left > 0 else { close(c); return }
+            var step = timeval(tv_sec: Int(left), tv_usec: Int32((left - floor(left)) * 1_000_000))
+            setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &step, socklen_t(MemoryLayout<timeval>.size))
             let n = read(c, &chunk, chunk.count)
+            if n < 0 && errno == EINTR { continue }
             if n <= 0 { break }
             buf.append(contentsOf: chunk[0..<n])
             if chunk[0..<n].contains(0x0a) { break }
         }
-        if let nl = buf.firstIndex(of: 0x0a) { buf = buf[..<nl] }
+        guard let nl = buf.firstIndex(of: 0x0a) else { close(c); return }
+        buf = buf[..<nl]
         let req = try? JSONDecoder().decode(AgentProtocol.Request.self, from: buf)
         var peer = PeerInfo(pid: pid)
         peer.isOurAutoFillExtension = haveToken && PeerInfo.verifyAutoFillExtension(token)

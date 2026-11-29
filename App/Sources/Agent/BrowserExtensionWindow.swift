@@ -113,7 +113,7 @@ private struct BrowserExtensionView: View {
         }
         step(4, L("Pin it to the toolbar"), detail: L("Click the puzzle-piece icon and the pin next to **Password Safe**."))
         step(5, L("Check it"), detail: String(format: L("The extension's ID should be **%@**. Then click into a login field: a small Password Safe button appears in it."), BrowserExtensionSetup.extensionID))
-        note(L("Password Safe updates the folder when the app is updated; click the reload arrow on the extension's card to pick up changes."))
+        note(L("The folder is inside the Password Safe app, so other programs can't change the extension and app updates update it; click the reload arrow on the extension's card afterwards. If you loaded it from another folder before, remove that one and load this folder instead."))
     }
 
     @ViewBuilder private var firefoxSteps: some View {

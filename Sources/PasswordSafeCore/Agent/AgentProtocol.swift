@@ -70,6 +70,8 @@ public enum AgentProtocol {
         public var query: String?
         /// AutoFill create: a username suggested by the form (the user can change it).
         public var username: String?
+        /// Browser extension: the page's full origin (scheme, host, port) as the browser reported it.
+        public var origin: String?
 
         public init(op: Op, mode: Mode? = nil, refs: [String: SecretRef]? = nil, reason: String? = nil, command: [String]? = nil,
                     client: String? = nil, hosts: [String]? = nil, entryID: String? = nil, cwd: String? = nil, database: String? = nil,

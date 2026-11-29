@@ -21,6 +21,16 @@ targets:
   PasswordSafe:
     type: application
     platform: macOS
+    postBuildScripts:
+      - name: Firefox extension build
+        basedOnDependencyAnalysis: false
+        script: |
+          # Same scripts as the Chromium extension, with the Firefox manifest.
+          R="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+          rm -rf "$R/extension-firefox"
+          cp -R "$R/extension" "$R/extension-firefox"
+          mv "$R/extension-firefox/manifest.firefox.json" "$R/extension-firefox/manifest.json"
+          rm -f "$R/extension/manifest.firefox.json"
     sources:
       - path: Sources
       - path: Shared
