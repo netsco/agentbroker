@@ -180,7 +180,7 @@ enum StartPanel {
 struct StartView: View {
     var body: some View {
         VStack(spacing: 16) {
-            Image(systemName: "lock.shield.fill").font(.system(size: 56)).foregroundStyle(.tint)
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 96, height: 96)
             Text("Password Safe").font(.title)
             HStack(spacing: 12) {
                 Button(L("Open…")) { AppController.shared.openDocument(nil) }.keyboardShortcut("o")

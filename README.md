@@ -296,7 +296,7 @@ App/                          macOS app (XcodeGen: project.yml)
   AutoFill/ Shared/           Credential provider extension and shared code
   Resources/                  Localizable.xcstrings, help/, entitlements
 Oracle/                       Upstream C++ core built without wx + pwsoracle reference CLI
-tools/                        set-team.sh, po2xcstrings.py, import_help.py, winshot.swift
+tools/                        set-team.sh, make-icon.swift (renders the app icon), po2xcstrings.py, import_help.py, winshot.swift
 docs/                         PARITY.md (Windows parity checklist), AI-AGENTS.md
 upstream/pwsafe/              Upstream source (not committed; clone it as above)
 ```
