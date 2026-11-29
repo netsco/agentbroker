@@ -241,68 +241,138 @@ struct PickerView: View {
     }
 
     private var fullPanel: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Image(nsImage: Self.appIcon).resizable().frame(width: 22, height: 22)
-                Text("Password Safe").font(.headline)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(nsImage: Self.appIcon).resizable().frame(width: 32, height: 32)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Password Safe").font(.headline)
+                    if !model.hosts.isEmpty {
+                        Text(model.hosts.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Spacer()
-                if !model.hosts.isEmpty { Text(model.hosts.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary) }
+                if model.waiting { ProgressView().controlSize(.small) }
             }
             if let list = model.remote {
-                Text(model.waiting ? NSLocalizedString("Approve the request in Password Safe…", comment: "")
-                                   : NSLocalizedString("Choose a login. Password Safe will ask you to approve it.", comment: ""))
-                    .font(.caption).foregroundStyle(.secondary)
-                TextField(NSLocalizedString("Search all entries", comment: ""), text: $model.search)
-                    .textFieldStyle(.roundedBorder)
-                    .onChange(of: model.search) { _, q in model.searchRemote(q) }
+                searchField
                 if !model.error.isEmpty { Text(model.error).foregroundStyle(.red).font(.caption) }
+                else if model.waiting {
+                    Text(NSLocalizedString("Approve the request in Password Safe…", comment: "")).font(.caption).foregroundStyle(.secondary)
+                }
                 let searching = model.search.trimmingCharacters(in: .whitespaces).count >= 2
                 let shown = searching ? model.searchResults : list
                 if shown.isEmpty {
-                    Text(searching ? NSLocalizedString("No matching entries.", comment: "")
-                                   : NSLocalizedString("No saved login for this website. Search to use another entry.", comment: ""))
-                        .font(.callout).foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    VStack(spacing: 6) {
+                        Image(systemName: searching ? "magnifyingglass" : "key.slash").font(.system(size: 26)).foregroundStyle(.tertiary)
+                        Text(searching ? NSLocalizedString("No matching entries", comment: "")
+                                       : NSLocalizedString("No saved login for this website", comment: "")).font(.callout)
+                        if !searching {
+                            Text(NSLocalizedString("Search above to use another entry, or create a new login.", comment: ""))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    List(shown, id: \.self) { s in
-                        Button { model.pickRemote(s) } label: {
-                            VStack(alignment: .leading) {
-                                Text(s.group.isEmpty ? s.name : s.group + " › " + s.name).font(.body)
-                                Text([s.username, AutoFillShared.host(s.url) ?? "", s.database.map { URL(fileURLWithPath: $0).lastPathComponent } ?? ""]
-                                        .filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                    ScrollView {
+                        LazyVStack(spacing: 2) {
+                            ForEach(shown, id: \.self) { s in
+                                LoginRow(title: s.group.isEmpty ? s.name : s.group + " › " + s.name,
+                                         detail: [s.username, AutoFillShared.host(s.url) ?? "",
+                                                  s.database.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? ""]
+                                            .filter { !$0.isEmpty }.joined(separator: " · ")) { model.pickRemote(s) }
+                                    .disabled(model.waiting)
                             }
-                        }.buttonStyle(.plain).disabled(model.waiting)
+                        }
                     }
+                    .frame(maxHeight: .infinity)
                 }
-                if let site = model.hosts.first {
-                    Button { model.createRemote() } label: {
-                        Label(String(format: NSLocalizedString("New login for %@…", comment: ""), site), systemImage: "person.badge.plus")
+                Divider()
+                HStack {
+                    if let site = model.hosts.first {
+                        Button { model.createRemote() } label: {
+                            Label(String(format: NSLocalizedString("New Login for %@…", comment: ""), site), systemImage: "plus.circle.fill")
+                                .lineLimit(1).truncationMode(.middle)
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.tint)
+                        .disabled(model.waiting)
                     }
-                    .buttonStyle(.link).disabled(model.waiting)
+                    Spacer()
+                    Button(NSLocalizedString("Cancel", comment: "")) { model.cancel() }.keyboardShortcut(.cancelAction)
                 }
-                HStack { Spacer(); Button(NSLocalizedString("Cancel", comment: "")) { model.cancel() }.keyboardShortcut(.cancelAction) }
             } else if model.db == nil {
-                SecureField(NSLocalizedString("Master password", comment: ""), text: $pass).onSubmit { model.unlock(pass) }
+                SecureField(NSLocalizedString("Master password", comment: ""), text: $pass)
+                    .textFieldStyle(.roundedBorder).onSubmit { model.unlock(pass) }
                 if !model.error.isEmpty { Text(model.error).foregroundStyle(.red).font(.caption) }
+                Spacer()
                 HStack {
                     Spacer()
                     Button(NSLocalizedString("Cancel", comment: "")) { model.cancel() }.keyboardShortcut(.cancelAction)
                     Button(NSLocalizedString("Unlock", comment: "")) { model.unlock(pass) }.keyboardShortcut(.defaultAction).disabled(pass.isEmpty)
                 }
             } else {
-                TextField(NSLocalizedString("Search", comment: ""), text: $model.search)
-                List(model.candidates) { e in
-                    Button { model.pick(e) } label: {
-                        VStack(alignment: .leading) {
-                            Text(e.title).font(.body)
-                            Text([e.username, AutoFillShared.host(e.url) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                searchField
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(model.candidates) { e in
+                            LoginRow(title: e.group.isEmpty ? e.title : e.group + " › " + e.title,
+                                     detail: [e.username, AutoFillShared.host(e.url) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")) { model.pick(e) }
                         }
-                    }.buttonStyle(.plain)
+                    }
                 }
+                .frame(maxHeight: .infinity)
+                Divider()
                 HStack { Spacer(); Button(NSLocalizedString("Cancel", comment: "")) { model.cancel() }.keyboardShortcut(.cancelAction) }
             }
         }
         .padding(16)
         .frame(width: 460, height: 420)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField(NSLocalizedString("Search all entries", comment: ""), text: $model.search)
+                .textFieldStyle(.plain)
+                .onChange(of: model.search) { _, q in if model.remote != nil { model.searchRemote(q) } }
+            if !model.search.isEmpty {
+                Button { model.search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
+                    .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.06)))
+    }
+}
+
+/// One login in the panel: key icon, title, and username · site · database underneath.
+private struct LoginRow: View {
+    let title: String
+    let detail: String
+    let action: () -> Void
+    @State private var hover = false
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: "key.fill").font(.system(size: 12)).foregroundStyle(.white)
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(Color.accentColor.gradient))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                    if !detail.isEmpty {
+                        Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 7).fill(hover && enabled ? Color.primary.opacity(0.07) : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.5)
+        .onHover { hover = $0 }
     }
 }
