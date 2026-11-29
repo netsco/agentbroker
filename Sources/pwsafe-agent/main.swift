@@ -21,7 +21,7 @@ signal(SIGPIPE, SIG_IGN)   // a command that never reads its file secret must no
 
 enum Bridge {
     static func send(_ req: AgentProtocol.Request) -> AgentProtocol.Response {
-        AgentClient.send(req, notRunning: "Password Safe isn't running, or agent access is turned off (Manage › AI Agent Access…).")
+        AgentClient.send(req, notRunning: "Password Safe isn't running, or agent access is turned off (Manage › AI Agents…).")
     }
 }
 

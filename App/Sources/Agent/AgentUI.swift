@@ -230,73 +230,91 @@ final class AgentAudit: ObservableObject {
     }
 }
 
-// MARK: - Manage › AI Agent Access… (settings, grants, activity)
+// MARK: - Manage › AI Agents… (access, activity, coding agents)
 
 @MainActor
 enum AgentAccessWindow {
     private static var wc: NSWindowController?
-    static func show() {
+    static func show(tab: AgentAccessView.Tab = .access) {
         if wc == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 560), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-            w.title = L("AI Agent Access"); w.isReleasedWhenClosed = false
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 580), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+            w.title = L("AI Agents"); w.isReleasedWhenClosed = false
             w.contentViewController = NSHostingController(rootView: AgentAccessView())
             w.setFrameAutosaveName("AgentAccess")
             wc = NSWindowController(window: w); w.center()
         }
+        AgentAccessView.selectedTab.value = tab
         wc?.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 }
 
+/// Manage › AI Agents…: access settings, the access log, and Claude Code / MCP setup.
 struct AgentAccessView: View {
-    @ObservedObject var audit = AgentAudit.shared
+    enum Tab: Hashable { case access, activity, claude }
+    @MainActor final class TabBox: ObservableObject { @Published var value: Tab = .access }
+    @MainActor static let selectedTab = TabBox()
+    @ObservedObject private var tab = AgentAccessView.selectedTab
+
+    var body: some View {
+        TabView(selection: $tab.value) {
+            AgentSettingsTab().tabItem { Text(L("Access")) }.tag(Tab.access)
+            AgentActivityTab().tabItem { Text(L("Activity")) }.tag(Tab.activity)
+            AgentClientsTab().tabItem { Text(L("Coding Agents")) }.tag(Tab.claude)
+        }
+        .padding(16)
+        .frame(minWidth: 720, minHeight: 460)
+    }
+}
+
+private struct AgentSettingsTab: View {
     @ObservedObject var grants = AgentGrants.shared
     @State private var enabled = AgentBridge.shared.isEnabled
     @State private var grantsOn = AppPrefs.shared.boolDefault("AgentGrantsEnabled", false)
-    @State private var filter = ""
     @State private var defaultDB = AgentBridge.defaultDatabasePath ?? ""
+    @State private var refresh = 0
     var openDatabases: [(name: String, path: String)] {
         AppController.shared.windows.compactMap { wc in wc.session.url.map { (wc.session.displayName + " — " + $0.lastPathComponent, $0.path) } }
     }
 
-    var shown: [AgentAudit.Record] {
-        let r = audit.records.reversed()
-        guard !filter.isEmpty else { return Array(r) }
-        let q = filter.lowercased()
-        return r.filter { [$0.event, $0.client, $0.process, $0.decision, $0.reason, $0.entries?.joined(separator: " ")].compactMap { $0 }.joined(separator: " ").lowercased().contains(q) }
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            GroupBox {
-                VStack(alignment: .leading, spacing: 8) {
-                    Toggle(L("Allow AI agents to request secrets (pwsafe-agent and MCP)"), isOn: $enabled)
-                        .onChange(of: enabled) { AgentBridge.shared.setEnabled(enabled) }
-                    Text(L("Every request must be approved here with Touch ID or your password. Only entries you mark with \"Allow AI Agent Access\" can be requested."))
-                        .font(.caption).foregroundStyle(.secondary)
-                    HStack {
-                        Text(L("Default database for AI agents:"))
-                        Picker("", selection: $defaultDB) {
-                            Text(L("Ask agents to name one when several are open")).tag("")
-                            ForEach(openDatabases, id: \.path) { d in Text(d.name).tag(d.path) }
-                            if !defaultDB.isEmpty && !openDatabases.contains(where: { $0.path == defaultDB }) {
-                                Text(URL(fileURLWithPath: defaultDB).lastPathComponent + " " + L("(not open)")).tag(defaultDB)
-                            }
-                        }
-                        .labelsHidden()
-                        .onChange(of: defaultDB) { AgentBridge.defaultDatabasePath = defaultDB.isEmpty ? nil : defaultDB }
+        Form {
+            Section {
+                Toggle(L("Allow AI agents to request secrets (pwsafe-agent and MCP)"), isOn: $enabled)
+                    .onChange(of: enabled) { AgentBridge.shared.setEnabled(enabled) }
+                Text(L("Every request must be approved here with Touch ID or your password. Only entries you mark with \"Allow AI Agent Access\" can be requested."))
+                    .font(.caption).foregroundStyle(.secondary)
+                Picker(L("Default database for AI agents"), selection: $defaultDB) {
+                    Text(L("Ask agents to name one when several are open")).tag("")
+                    ForEach(openDatabases, id: \.path) { d in Text(d.name).tag(d.path) }
+                    if !defaultDB.isEmpty && !openDatabases.contains(where: { $0.path == defaultDB }) {
+                        Text(URL(fileURLWithPath: defaultDB).lastPathComponent + " " + L("(not open)")).tag(defaultDB)
                     }
-                    Toggle(L("Offer a 15-minute grant for an exact repeated command (inject only, cleared on lock)"), isOn: $grantsOn)
-                        .onChange(of: grantsOn) { AppPrefs.shared.set("AgentGrantsEnabled", grantsOn); if !grantsOn { AgentGrants.shared.revokeAll() } }
-                    HStack {
-                        Text(L("CLI:")).font(.caption).foregroundStyle(.secondary)
-                        Text(AgentInstall.cliPath ?? "pwsafe-agent").font(.caption.monospaced()).textSelection(.enabled)
-                        Spacer()
-                        Button(L("Copy MCP config")) { AgentInstall.copyMCPConfig() }
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .onChange(of: defaultDB) { AgentBridge.defaultDatabasePath = defaultDB.isEmpty ? nil : defaultDB }
+                Toggle(L("Offer a 15-minute grant for an exact repeated command (inject only, cleared on lock)"), isOn: $grantsOn)
+                    .onChange(of: grantsOn) { AppPrefs.shared.set("AgentGrantsEnabled", grantsOn); if !grantsOn { AgentGrants.shared.revokeAll() } }
             }
+            Section(L("Entries agents may request")) {
+                let rows = AppController.shared.windows.map(\.session).filter { !$0.isLocked }
+                    .flatMap { s in AgentAccess.allowedEntries(in: s).map { (s, $0) } }
+                if rows.isEmpty {
+                    Text(L("None in the open, unlocked databases. Select an entry and choose Edit › Allow AI Agent Access."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(rows, id: \.1.uuid) { s, e in
+                    HStack {
+                        Image(systemName: "key").foregroundStyle(.secondary)
+                        Text(e.group.isEmpty ? e.title : e.group + " › " + e.title)
+                        Text(s.displayName).font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button(L("Remove")) { AgentAccess.set(e.uuid, allowed: false, in: s); refresh += 1 }
+                    }
+                }
+            }
+            .id(refresh)
             if !grants.grants.isEmpty {
-                GroupBox(L("Active grants")) {
+                Section(L("Active grants")) {
                     ForEach(Array(grants.grants.keys), id: \.self) { k in
                         HStack {
                             Text("\(URL(fileURLWithPath: k.client).lastPathComponent): \(k.command.joined(separator: " "))").font(.caption.monospaced()).lineLimit(1)
@@ -307,8 +325,26 @@ struct AgentAccessView: View {
                     }
                 }
             }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct AgentActivityTab: View {
+    @ObservedObject var audit = AgentAudit.shared
+    @State private var filter = ""
+
+    var shown: [AgentAudit.Record] {
+        let r = audit.records.reversed()
+        guard !filter.isEmpty else { return Array(r) }
+        let q = filter.lowercased()
+        return r.filter { [$0.event, $0.client, $0.process, $0.decision, $0.reason, $0.entries?.joined(separator: " ")].compactMap { $0 }.joined(separator: " ").lowercased().contains(q) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(L("Access Log (AI agents and AutoFill)")).font(.headline)
+                Text(L("Access log: AI agents, AutoFill and the browser extension")).font(.headline)
                 Spacer()
                 TextField(L("Filter"), text: $filter).frame(width: 200)
                 Button(L("Export…")) { export() }
@@ -333,13 +369,88 @@ struct AgentAccessView: View {
                 }
             }
         }
-        .padding(16)
-        .frame(minWidth: 700, minHeight: 420)
     }
 
     func export() {
         let p = NSSavePanel(); p.nameFieldStringValue = "password-safe-access-log.jsonl"
         if p.runModal() == .OK, let u = p.url { try? FileManager.default.copyItem(at: AgentAudit.fileURL, to: u) }
+    }
+}
+
+private struct AgentClientsTab: View {
+    @State private var states: [ClaudeSkillInstaller.Client: ClaudeSkillInstaller.State] = [:]
+    @State private var message: [ClaudeSkillInstaller.Client: String] = [:]
+    @State private var copied = ""
+    private var cli: String { AgentInstall.cliPath ?? "pwsafe-agent" }
+
+    var body: some View {
+        Form {
+            Section {
+                Text(L("The password-safe skill teaches coding agents to get credentials from Password Safe: injected into commands by default, passed as files through pipes instead of temporary files, and revealed only as a last resort. You still approve every request."))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                ForEach(ClaudeSkillInstaller.Client.allCases) { c in skillRow(c) }
+            } header: { Text(L("Skill")) }
+            Section(L("MCP server")) {
+                Text(L("Tools: list_services, run_with_secrets (inject; files through pipes) and reveal_secret."))
+                    .font(.caption).foregroundStyle(.secondary)
+                commandRow("Claude Code", "claude mcp add password-safe -- \"\(cli)\" mcp")
+                commandRow("Codex", "codex mcp add password-safe -- \"\(cli)\" mcp")
+                LabeledContent(L("Other clients")) { Button(L("Copy MCP Config")) { AgentInstall.copyMCPConfig() } }
+            }
+            Section(L("Command line")) { commandRow("pwsafe-agent", cli) }
+        }
+        .formStyle(.grouped)
+        .onAppear(perform: refresh)
+    }
+
+    private func refresh() {
+        for c in ClaudeSkillInstaller.Client.allCases { states[c] = ClaudeSkillInstaller.state(c) }
+    }
+
+    @ViewBuilder private func skillRow(_ c: ClaudeSkillInstaller.Client) -> some View {
+        let st = states[c] ?? .notInstalled
+        LabeledContent {
+            HStack(spacing: 8) {
+                if let m = message[c], !m.isEmpty { Text(m).font(.caption).foregroundStyle(.secondary) }
+                switch st {
+                case .notInstalled: Button(L("Install")) { act(c) { try ClaudeSkillInstaller.install(c) } done: { L("Installed; new sessions pick it up.") } }
+                case .outdated: Button(L("Update")) { act(c) { try ClaudeSkillInstaller.install(c) } done: { L("Updated.") } }
+                case .upToDate: EmptyView()
+                }
+                if st != .notInstalled {
+                    Button(L("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([ClaudeSkillInstaller.destination(c).appendingPathComponent("SKILL.md")]) }
+                    Button(L("Remove")) { act(c) { try ClaudeSkillInstaller.remove(c) } done: { L("Removed.") } }
+                }
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(c.rawValue)
+                Group {
+                    switch st {
+                    case .notInstalled: Text(L("Not installed"))
+                    case .upToDate: Text(L("Installed and up to date")).foregroundStyle(.green)
+                    case .outdated: Text(L("An older or edited version is installed")).foregroundStyle(.orange)
+                    }
+                }.font(.caption)
+                Text(("~/" + c.folder + "/" + ClaudeSkillInstaller.skillName)).font(.caption2.monospaced()).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func commandRow(_ label: String, _ command: String) -> some View {
+        LabeledContent(label) {
+            HStack {
+                Text(command).font(.caption.monospaced()).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                Button(copied == command ? L("Copied") : L("Copy")) {
+                    NSPasteboard.general.clearContents(); NSPasteboard.general.setString(command, forType: .string); copied = command
+                }
+            }
+        }
+    }
+
+    private func act(_ c: ClaudeSkillInstaller.Client, _ f: () throws -> Void, done: () -> String) {
+        do { try f(); message[c] = done() } catch { message[c] = error.localizedDescription }
+        refresh()
     }
 }
 

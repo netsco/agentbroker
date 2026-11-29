@@ -1,13 +1,20 @@
 import AppKit
 
-/// Manage › Install Claude Code Skill…: copies the bundled skill (how to use pwsafe-agent:
-/// inject by default, files through pipes, reveal as a last resort) into ~/.claude/skills,
+/// The password-safe skill (AI Agents window › Coding Agents): copies the bundled skill (how to use pwsafe-agent:
+/// inject by default, files through pipes, reveal as a last resort) into ~/.claude/skills or ~/.codex/skills,
 /// pointing at this copy of the app.
 @MainActor
 enum ClaudeSkillInstaller {
     static let skillName = "password-safe"
-    static var destination: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/skills/\(skillName)", isDirectory: true)
+
+    /// Coding agents that read SKILL.md skills from a folder in the home directory.
+    enum Client: String, CaseIterable, Identifiable {
+        case claude = "Claude Code", codex = "Codex"
+        var id: String { rawValue }
+        var folder: String { self == .claude ? ".claude/skills" : ".codex/skills" }
+    }
+    static func destination(_ c: Client) -> URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("\(c.folder)/\(skillName)", isDirectory: true)
     }
     private static let defaultAgentPath = "/Applications/Password Safe.app/Contents/MacOS/pwsafe-agent"
 
@@ -20,48 +27,26 @@ enum ClaudeSkillInstaller {
         return text.replacingOccurrences(of: defaultAgentPath, with: agent)
     }
 
-    static var installedText: String? {
-        try? String(contentsOf: destination.appendingPathComponent("SKILL.md"), encoding: .utf8)
+    static func installedText(_ c: Client) -> String? {
+        try? String(contentsOf: destination(c).appendingPathComponent("SKILL.md"), encoding: .utf8)
     }
 
-    static func show() {
+    enum State { case notInstalled, upToDate, outdated }
+    static func state(_ c: Client) -> State {
+        guard let installed = installedText(c) else { return .notInstalled }
+        return installed == skillText() ? .upToDate : .outdated
+    }
+
+    static func install(_ c: Client) throws {
         guard let text = skillText() else {
-            Alerts.error(L("The Claude Code skill is missing from the app."), info: ""); return
+            throw NSError(domain: "PasswordSafe", code: 1, userInfo: [NSLocalizedDescriptionKey: L("The skill is missing from the app.")])
         }
-        let installed = installedText
-        let a = NSAlert()
-        a.messageText = L("Claude Code Skill")
-        a.informativeText = (installed == nil
-            ? L("Installs the “password-safe” skill for Claude Code. It teaches Claude to get credentials from Password Safe through pwsafe-agent: injected into commands by default, passed as files through pipes rather than temporary files, and revealed only as a last resort. You still approve every request here.")
-            : (installed == text ? L("The skill is installed and up to date.") : L("An older or edited version of the skill is installed.")))
-            + "\n\n" + String(format: L("Location: %@"), (destination.path as NSString).abbreviatingWithTildeInPath)
-            + (AgentBridge.shared.isEnabled ? "" : "\n\n" + L("AI agent access is currently off: turn it on in Manage › AI Agent Access… and allow the entries agents may use."))
-        if installed == nil {
-            a.addButton(withTitle: L("Install")); a.addButton(withTitle: L("Cancel"))
-        } else {
-            a.addButton(withTitle: installed == text ? L("Show in Finder") : L("Update"))
-            a.addButton(withTitle: L("Remove"))
-            a.addButton(withTitle: L("Cancel"))
-        }
-        let r = a.runModal()
-        do {
-            switch (installed == nil, installed == text, r) {
-            case (true, _, .alertFirstButtonReturn), (false, false, .alertFirstButtonReturn):
-                try install(text)
-                NSWorkspace.shared.activateFileViewerSelecting([destination.appendingPathComponent("SKILL.md")])
-                Alerts.info(L("Skill installed."), info: L("Claude Code picks it up in new sessions. Ask it to use a credential from Password Safe."))
-            case (false, true, .alertFirstButtonReturn):
-                NSWorkspace.shared.activateFileViewerSelecting([destination.appendingPathComponent("SKILL.md")])
-            case (false, _, .alertSecondButtonReturn):
-                try FileManager.default.removeItem(at: destination)
-            default: break
-            }
-        } catch {
-            Alerts.error(L("Couldn't change the skill"), info: error.localizedDescription)
-        }
+        try install(text, to: destination(c))
     }
 
-    private static func install(_ text: String) throws {
+    static func remove(_ c: Client) throws { try FileManager.default.removeItem(at: destination(c)) }
+
+    private static func install(_ text: String, to destination: URL) throws {
         let fm = FileManager.default
         // Replace a symlink or old copy with a real folder.
         if (try? destination.checkResourceIsReachable()) == true || (try? fm.destinationOfSymbolicLink(atPath: destination.path)) != nil {
@@ -73,5 +58,5 @@ enum ClaudeSkillInstaller {
 }
 
 extension AppController {
-    @objc func showClaudeSkill(_ sender: Any?) { ClaudeSkillInstaller.show() }
+    @objc func showAIAgents(_ sender: Any?) { AgentAccessWindow.show() }
 }

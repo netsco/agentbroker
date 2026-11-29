@@ -5,7 +5,7 @@ secrets. **You authorise every request in the app**, with Touch ID or your Mac
 password (the master password if neither is available).
 
 ## Turning it on
-1. Manage › **AI Agent Access…** → "Allow AI agents to request secrets".
+1. Manage › **AI Agents…** → "Allow AI agents to request secrets".
 2. Select each entry an agent may use → Edit › **Allow AI Agent Access**
    (shown with ✦ in the details pane). Nothing else can be requested.
 
@@ -22,7 +22,7 @@ Tools: `list_services`, `run_with_secrets` (inject; output is redacted), `reveal
 ## Several databases open
 Requests are served from: the database the request names (`pwsafe-agent --db NAME …`,
 or the `database` argument of the MCP tools; NAME = database name or file name), else the
-**default database for AI agents** chosen in Manage › AI Agent Access…, else the only open
+**default database for AI agents** chosen in Manage › AI Agents…, else the only open
 database. With several open and neither given, the request is refused with an explanation —
 it never silently uses whichever window is in front. Every prompt and log record shows the
 database.

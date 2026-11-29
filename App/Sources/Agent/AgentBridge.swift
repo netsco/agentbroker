@@ -114,7 +114,7 @@ final class AgentBridge {
         }
         if sessions.count == 1 { return .session(sessions[0]) }
         if sessions.isEmpty { return .error("No database is open in Password Safe.") }
-        return .error("Several databases are open. Name one with --db (MCP: database), or ask the user to choose a default in Manage › AI Agent Access….")
+        return .error("Several databases are open. Name one with --db (MCP: database), or ask the user to choose a default in Manage › AI Agents….")
     }
 
     /// SHA-256 of an executable regular file up to 256 MB (memory-mapped); nil otherwise.
@@ -136,7 +136,7 @@ final class AgentBridge {
     func handle(_ req: AgentProtocol.Request, peer: PeerInfo) -> AgentProtocol.Response {
         if [.autofillList, .autofill, .autofillSearch, .autofillCreate].contains(req.op) { return handleAutoFill(req, peer: peer) }
         guard isEnabled else {
-            return .init(status: .denied, message: "AI agent access is turned off in Password Safe (Manage › AI Agent Access…).")
+            return .init(status: .denied, message: "AI agent access is turned off in Password Safe (Manage › AI Agents…).")
         }
         let s: DatabaseSession
         switch target(for: req) {

@@ -146,7 +146,7 @@ There are two independent layers of backups:
 ## Browser AutoFill
 
 Two ways to fill logins in a browser; both go through the same per-fill approval in the
-app and the same **access log** (Manage › AI Agent Access…, Source column).
+app and the same **access log** (Manage › AI Agents…, Source column).
 
 ### Safari and apps: AutoFill extension
 
@@ -212,7 +212,7 @@ pwsafe-agent get --reason "…" "Work.API:password"      # reveal: separate, mor
 claude mcp add password-safe -- "/Applications/Password Safe.app/Contents/MacOS/pwsafe-agent" mcp
 ```
 
-- It's off by default. Turn it on in Manage › **AI Agent Access…**, then allow each entry individually (Edit › *Allow AI Agent Access*).
+- It's off by default. Turn it on in Manage › **AI Agents…**, then allow each entry individually (Edit › *Allow AI Agent Access*).
 - With several databases open, requests go to the one named with `--db` / the MCP `database` argument, or to the default you choose in AI Agent Access; never just the frontmost window. The prompt and the log show which database.
 - **Inject by default:** secrets go into the command's environment, and any occurrence in its output is replaced with `[REDACTED:NAME]`. The prompt shows the exact command, the reason given, and the requesting process chain (e.g. `pwsafe-agent ← node ← claude`).
 - **Reveal**, which returns the value to the agent, has its own explicit prompt.
@@ -220,10 +220,11 @@ claude mcp add password-safe -- "/Applications/Password Safe.app/Contents/MacOS/
 - **One access log** for AI-agent requests *and* AutoFill fills, approved or denied, with no secret values. It's kept as `access-audit.jsonl` in the shared app-group container in signed builds, or as `~/Library/Application Support/Password Safe/agent-audit.jsonl` otherwise. It's viewable, filterable and exportable in the AI Agent Access window, and also in Console with `log stream --predicate 'subsystem == "org.pwsafe.mac.agent"'`.
 
 
-**Claude Code skill:** `integrations/claude-code/password-safe/SKILL.md` teaches Claude Code to
-find secrets with `pwsafe-agent list`, inject them by default and reveal only as a last
-resort. Install it with
-`ln -s "$PWD/integrations/claude-code/password-safe" ~/.claude/skills/password-safe`.
+**Skill for Claude Code and Codex:** `integrations/claude-code/password-safe/SKILL.md` teaches a
+coding agent to find secrets with `pwsafe-agent list`, inject them by default, pass files
+through pipes (`--file`) and reveal only as a last resort. It ships inside the app: install it
+from Manage › AI Agents… › Coding Agents (into `~/.claude/skills` and/or `~/.codex/skills`),
+which also has the `claude mcp add` / `codex mcp add` commands.
 
 ---
 

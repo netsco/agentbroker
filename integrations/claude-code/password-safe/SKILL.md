@@ -48,7 +48,7 @@ they are the same three operations.
 - **Denied:** the user said no. Stop and ask how they want to proceed (a reworded request
   is still the request they declined).
 - **Isn't running / access turned off / locked:** ask the user to open Password Safe, unlock
-  the database, and turn on Manage › AI Agent Access….
+  the database, and turn on Manage › AI Agents….
 - **Several databases open:** add `--db NAME` (database or file name) before the subcommand.
 
 ## Handling values
