@@ -32,6 +32,9 @@ targets:
       - path: ../Browser/extension
         type: folder
         buildPhase: resources
+      - path: ../integrations/claude-code/password-safe
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: PasswordSafeCore
         product: PasswordSafeCore

@@ -15,6 +15,7 @@ import Foundation
 import PasswordSafeCore
 
 func eprint(_ s: String) { FileHandle.standardError.write(Data((s + "\n").utf8)) }
+signal(SIGPIPE, SIG_IGN)   // a command that never reads its file secret must not kill us
 
 // MARK: - Socket client
 
@@ -53,49 +54,116 @@ func resolveProgram(_ cmd: [String], cwd: String?) -> [String] {
     return cmd
 }
 
-func runWithSecrets(_ cmd: [String], env secrets: [String: String], cwd: String?, capture: Bool) throws -> RunResult {
-    let p = Process()
-    // Run the resolved program directly (not via /usr/bin/env, which would re-search PATH).
-    p.executableURL = URL(fileURLWithPath: cmd[0])
-    p.arguments = Array(cmd.dropFirst())
+/// Runs `cmd` with secrets: `env` values as environment variables, and `files` values each
+/// through a pipe the child reads as `$NAME` = `/dev/fd/N` (never written to disk). Output is
+/// redacted for every value and, for file secrets, every substantial line of them.
+func runWithSecrets(_ cmd: [String], env secrets: [String: String], files: [String: String] = [:],
+                    cwd: String?, capture: Bool) throws -> RunResult {
+    var redact = secrets
+    for (k, v) in files {
+        redact[k] = v
+        for (i, line) in v.split(whereSeparator: \.isNewline).enumerated() {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if t.count >= 8 { redact["\(k)#\(i + 1)"] = t }
+        }
+    }
     var env = ProcessInfo.processInfo.environment
     for (k, v) in secrets { env[k] = v }
-    p.environment = env
-    if let cwd { p.currentDirectoryURL = URL(fileURLWithPath: cwd) }
-    let outPipe = Pipe(), errPipe = Pipe()
-    p.standardOutput = outPipe; p.standardError = errPipe
-    p.standardInput = FileHandle.nullDevice
+
+    // Pipes: stdout, stderr, and one per file secret (read end goes to fd 3, 4, …).
+    func makePipe() throws -> (r: Int32, w: Int32) {
+        var fds: [Int32] = [0, 0]
+        guard pipe(&fds) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        return (fds[0], fds[1])
+    }
+    let out = try makePipe(), err = try makePipe()
+    var filePipes: [(name: String, value: String, r: Int32, w: Int32, childFD: Int32)] = []
+    for (i, (k, v)) in files.sorted(by: { $0.key < $1.key }).enumerated() {
+        let p = try makePipe()
+        let fd = Int32(3 + i)
+        filePipes.append((k, v, p.r, p.w, fd))
+        env[k] = "/dev/fd/\(fd)"
+    }
+
+    var fa: posix_spawn_file_actions_t? = nil
+    posix_spawn_file_actions_init(&fa)
+    defer { posix_spawn_file_actions_destroy(&fa) }
+    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0)
+    posix_spawn_file_actions_adddup2(&fa, out.w, 1)
+    posix_spawn_file_actions_adddup2(&fa, err.w, 2)
+    for p in filePipes { posix_spawn_file_actions_adddup2(&fa, p.r, p.childFD) }
+    if let cwd { posix_spawn_file_actions_addchdir_np(&fa, cwd) }
+    var attr: posix_spawnattr_t? = nil
+    posix_spawnattr_init(&attr)
+    defer { posix_spawnattr_destroy(&attr) }
+    // Only the descriptors set up above reach the child.
+    posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT))
+
+    let argv: [UnsafeMutablePointer<CChar>?] = cmd.map { strdup($0) } + [nil]
+    let envp: [UnsafeMutablePointer<CChar>?] = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
+    defer { argv.forEach { free($0) }; envp.forEach { free($0) } }
+    var pid: pid_t = 0
+    let rc = posix_spawn(&pid, cmd[0], &fa, &attr, argv, envp)
+    close(out.w); close(err.w)
+    for p in filePipes { close(p.r) }
+    guard rc == 0 else {
+        for p in filePipes { close(p.w) }
+        close(out.r); close(err.r)
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(rc))
+    }
+
+    // Feed each file secret into its pipe, then close it (EOF). If the program never reads
+    // it, the write fails harmlessly when the program exits.
+    let feeders = DispatchGroup()
+    for p in filePipes {
+        let data = Data(p.value.utf8), fd = p.w
+        DispatchQueue.global().async(group: feeders) {
+            var off = 0
+            while off < data.count {
+                let n = data.withUnsafeBytes { write(fd, $0.baseAddress! + off, data.count - off) }
+                if n < 0 { if errno == EINTR { continue }; break }
+                off += n
+            }
+            close(fd)
+        }
+    }
+
     final class Buf: @unchecked Sendable { var data = Data() }
     final class Red: @unchecked Sendable { var r: StreamingRedactor; init(_ r: StreamingRedactor) { self.r = r } }
     let outB = Buf(), errB = Buf()
-    let outR = Red(StreamingRedactor(secrets: secrets)), errR = Red(StreamingRedactor(secrets: secrets))
+    let outR = Red(StreamingRedactor(secrets: redact)), errR = Red(StreamingRedactor(secrets: redact))
     let lock = NSLock()
-    outPipe.fileHandleForReading.readabilityHandler = { h in
+    let outH = FileHandle(fileDescriptor: out.r, closeOnDealloc: true)
+    let errH = FileHandle(fileDescriptor: err.r, closeOnDealloc: true)
+    outH.readabilityHandler = { h in
         let d = h.availableData
         if capture { lock.lock(); outB.data.append(d); lock.unlock() }
         else if !d.isEmpty { lock.lock(); let t = outR.r.feed(String(decoding: d, as: UTF8.self)); lock.unlock(); FileHandle.standardOutput.write(Data(t.utf8)) }
     }
-    errPipe.fileHandleForReading.readabilityHandler = { h in
+    errH.readabilityHandler = { h in
         let d = h.availableData
         if capture { lock.lock(); errB.data.append(d); lock.unlock() }
         else if !d.isEmpty { lock.lock(); let t = errR.r.feed(String(decoding: d, as: UTF8.self)); lock.unlock(); FileHandle.standardError.write(Data(t.utf8)) }
     }
-    try p.run()
-    p.waitUntilExit()
-    outPipe.fileHandleForReading.readabilityHandler = nil
-    errPipe.fileHandleForReading.readabilityHandler = nil
-    var out = outB.data, err = errB.data
-    let outRest = outPipe.fileHandleForReading.readDataToEndOfFile()
-    let errRest = errPipe.fileHandleForReading.readDataToEndOfFile()
+    var status: Int32 = 0
+    while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
+    feeders.wait()
+    outH.readabilityHandler = nil
+    errH.readabilityHandler = nil
+    let outRest = outH.readDataToEndOfFile(), errRest = errH.readDataToEndOfFile()
+    lock.lock(); defer { lock.unlock() }
+    var outData = outB.data, errData = errB.data
     if capture {
-        out.append(outRest); err.append(errRest)
+        outData.append(outRest); errData.append(errRest)
     } else {
         FileHandle.standardOutput.write(Data((outR.r.feed(String(decoding: outRest, as: UTF8.self)) + outR.r.finish()).utf8))
         FileHandle.standardError.write(Data((errR.r.feed(String(decoding: errRest, as: UTF8.self)) + errR.r.finish()).utf8))
     }
-    return RunResult(status: p.terminationStatus,
-                     stdout: AgentProtocol.redact(String(decoding: out, as: UTF8.self), secrets: secrets),
-                     stderr: AgentProtocol.redact(String(decoding: err, as: UTF8.self), secrets: secrets))
+    // Exit status as a shell reports it: the code, or 128 + signal.
+    let exitCode: Int32 = (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
+    return RunResult(status: exitCode,
+                     stdout: AgentProtocol.redact(String(decoding: outData, as: UTF8.self), secrets: redact),
+                     stderr: AgentProtocol.redact(String(decoding: errData, as: UTF8.self), secrets: redact))
 }
 
 /// `--db NAME` (CLI) / `database` (MCP): which open database to use.
@@ -111,11 +179,23 @@ func requestSecrets(_ refs: [String: AgentProtocol.SecretRef], mode: AgentProtoc
 
 // MARK: - CLI
 
+func isValidEnvName(_ s: String) -> Bool {
+    guard let f = s.first, f == "_" || f.isLetter else { return false }
+    return s.allSatisfy { $0 == "_" || ($0.isASCII && ($0.isLetter || $0.isNumber)) }
+}
+
+/// Splits approved values into environment variables and file (pipe) secrets.
+func split(_ values: [String: String], files: Set<String>) -> (env: [String: String], files: [String: String]) {
+    (values.filter { !files.contains($0.key) }, values.filter { files.contains($0.key) })
+}
+
 func usage() -> Never {
     eprint("""
     usage:
       pwsafe-agent [--db NAME] list
-      pwsafe-agent [--db NAME] exec [--reason TEXT] --env NAME=SERVICE[:FIELD] ... -- COMMAND [ARGS...]
+      pwsafe-agent [--db NAME] exec [--reason TEXT] [--env NAME=SERVICE[:FIELD]] ... [--file NAME=SERVICE[:FIELD]] ... -- COMMAND [ARGS...]
+          --env   puts the secret in $NAME
+          --file  passes it through a pipe; $NAME is a path (/dev/fd/N) the command reads it from
       pwsafe-agent get [--reason TEXT] SERVICE[:FIELD]
       pwsafe-agent mcp
     """)
@@ -139,14 +219,18 @@ func cliMain() -> Never {
         }
         exit(0)
     case "exec":
-        var reason: String?, refs: [String: AgentProtocol.SecretRef] = [:]
+        var reason: String?, refs: [String: AgentProtocol.SecretRef] = [:], fileNames: Set<String> = []
         var i = 0
         while i < args.count, args[i] != "--" {
             switch args[i] {
             case "--reason": i += 1; guard i < args.count else { usage() }; reason = args[i]
-            case "--env":
+            case "--env", "--file":
+                let isFile = args[i] == "--file"
                 i += 1; guard i < args.count, let eq = args[i].firstIndex(of: "=") else { usage() }
-                refs[String(args[i][..<eq])] = AgentProtocol.SecretRef(parsing: String(args[i][args[i].index(after: eq)...]))
+                let name = String(args[i][..<eq])
+                guard isValidEnvName(name), refs[name] == nil else { eprint("pwsafe-agent: bad or repeated name \(name)"); exit(64) }
+                refs[name] = AgentProtocol.SecretRef(parsing: String(args[i][args[i].index(after: eq)...]))
+                if isFile { fileNames.insert(name) }
             default: usage()
             }
             i += 1
@@ -156,7 +240,8 @@ func cliMain() -> Never {
         guard !command.isEmpty, command[0].hasPrefix("/") else { eprint("pwsafe-agent: program not found"); exit(127) }
         let r = requestSecrets(refs, mode: .inject, reason: reason, command: command, client: clientName())
         guard r.status == .ok, let values = r.values else { eprint("pwsafe-agent: \(r.message ?? r.status.rawValue)"); exit(77) }
-        do { let res = try runWithSecrets(command, env: values, cwd: nil, capture: false); exit(res.status) }
+        let (envValues, fileValues) = split(values, files: fileNames)
+        do { let res = try runWithSecrets(command, env: envValues, files: fileValues, cwd: nil, capture: false); exit(res.status) }
         catch { eprint("pwsafe-agent: \(error.localizedDescription)"); exit(126) }
     case "get":
         var reason: String?, ref: AgentProtocol.SecretRef?
@@ -204,17 +289,19 @@ final class MCPServer {
          "description": "List the Password Safe entries the user has made available to AI agents (names, URLs and usernames only; no secrets).",
          "inputSchema": ["type": "object", "properties": ["database": ["type": "string", "description": "Which open database (optional)."]] as [String: Any]]],
         ["name": "run_with_secrets",
-         "description": "Run a command with secrets from Password Safe injected as environment variables. The user must approve each call in the Password Safe app. Secret values are never returned to you: any occurrence in the command's output is replaced with [REDACTED:NAME]. Prefer this over reveal_secret.",
+         "description": "Run a command with secrets from Password Safe injected as environment variables or, for programs that want files, through pipes (never written to disk). The user must approve each call in the Password Safe app. Secret values are never returned to you: any occurrence in the command's output is replaced with [REDACTED:NAME]. Prefer this over reveal_secret.",
          "inputSchema": ["type": "object",
                          "properties": [
                             "command": ["type": "array", "items": ["type": "string"], "description": "Program and arguments, e.g. [\"gh\", \"api\", \"user\"]. Not run through a shell; use [\"sh\", \"-c\", \"...\"] if you need one, referencing secrets as $NAME."],
                             "env": ["type": "object", "additionalProperties": ["type": "string"],
                                     "description": "Environment variable name → \"service\" or \"service:field\". service is an entry title, Group.Title, or a host such as github.com; field is password (default), username, totp, url, email, notes or a custom field name."],
+                            "files": ["type": "object", "additionalProperties": ["type": "string"],
+                                      "description": "For programs that want a secret in a file (keys, .env, config): variable name → \"service[:field]\". The secret is passed through a pipe, never written to disk; $NAME holds the path to read it from (/dev/fd/N). Use instead of writing secrets to temporary files."],
                             "reason": ["type": "string", "description": "Why you need these secrets; shown to the user."],
                             "cwd": ["type": "string", "description": "Working directory (optional)."],
                             "database": ["type": "string", "description": "Which open database to use (its name or file name). Optional when only one is open or the user chose a default."],
                          ] as [String: Any],
-                         "required": ["command", "env", "reason"]] as [String: Any]],
+                         "required": ["command", "reason"]] as [String: Any]],
         ["name": "reveal_secret",
          "description": "Return a secret's value to you. Requires a separate, explicit approval by the user and should be avoided: use run_with_secrets instead whenever the secret only needs to be passed to a program.",
          "inputSchema": ["type": "object",
@@ -258,18 +345,23 @@ final class MCPServer {
             }
             return text(lines.isEmpty ? "No entries are available to agents. Ask the user to allow agent access for the entries you need (in Password Safe: select the entry › Allow AI Agent Access)." : lines.joined(separator: "\n"))
         case "run_with_secrets":
-            guard let rawCommand = a["command"] as? [String], !rawCommand.isEmpty, let env = a["env"] as? [String: String], !env.isEmpty else {
-                return text("command (array) and env (object) are required", error: true)
+            let env = a["env"] as? [String: String] ?? [:], files = a["files"] as? [String: String] ?? [:]
+            guard let rawCommand = a["command"] as? [String], !rawCommand.isEmpty, !(env.isEmpty && files.isEmpty) else {
+                return text("command (array) and env or files (object) are required", error: true)
+            }
+            guard Set(env.keys).isDisjoint(with: files.keys), (Array(env.keys) + Array(files.keys)).allSatisfy(isValidEnvName) else {
+                return text("env and files need distinct, valid variable names", error: true)
             }
             let command = resolveProgram(rawCommand, cwd: a["cwd"] as? String)
             guard command[0].hasPrefix("/") else { return text("Program not found: \(rawCommand[0])", error: true) }
-            let refs = env.mapValues(AgentProtocol.SecretRef.init(parsing:))
+            let refs = env.merging(files) { a, _ in a }.mapValues(AgentProtocol.SecretRef.init(parsing:))
             let cwd = (a["cwd"] as? String) ?? FileManager.default.currentDirectoryPath
             let r = requestSecrets(refs, mode: .inject, reason: a["reason"] as? String, command: command, client: client, cwd: cwd,
                                    database: a["database"] as? String)
             guard r.status == .ok, let values = r.values else { return text("Not authorised: \(r.message ?? r.status.rawValue)", error: true) }
             do {
-                let res = try runWithSecrets(command, env: values, cwd: cwd, capture: true)
+                let (envValues, fileValues) = split(values, files: Set(files.keys))
+                let res = try runWithSecrets(command, env: envValues, files: fileValues, cwd: cwd, capture: true)
                 var out = "exit status: \(res.status)\n"
                 if !res.stdout.isEmpty { out += "stdout:\n\(res.stdout.prefix(100_000))\n" }
                 if !res.stderr.isEmpty { out += "stderr:\n\(res.stderr.prefix(20_000))\n" }

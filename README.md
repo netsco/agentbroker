@@ -219,6 +219,12 @@ claude mcp add password-safe -- "/Applications/Password Safe.app/Contents/MacOS/
 - Optional 15-minute grants are off by default. They apply only to inject mode and only to the exact same client and command, and are cleared on lock, sleep and quit.
 - **One access log** for AI-agent requests *and* AutoFill fills, approved or denied, with no secret values. It's kept as `access-audit.jsonl` in the shared app-group container in signed builds, or as `~/Library/Application Support/Password Safe/agent-audit.jsonl` otherwise. It's viewable, filterable and exportable in the AI Agent Access window, and also in Console with `log stream --predicate 'subsystem == "org.pwsafe.mac.agent"'`.
 
+
+**Claude Code skill:** `integrations/claude-code/password-safe/SKILL.md` teaches Claude Code to
+find secrets with `pwsafe-agent list`, inject them by default and reveal only as a last
+resort. Install it with
+`ln -s "$PWD/integrations/claude-code/password-safe" ~/.claude/skills/password-safe`.
+
 ---
 
 ## Requirements
