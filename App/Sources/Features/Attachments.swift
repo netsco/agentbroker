@@ -9,6 +9,12 @@ import PasswordSafeCore
 @MainActor enum AttachmentSupport {
     private static var windows: [NSWindowController] = []
 
+    /// Closes every preview (called when a database locks), dropping the decrypted content.
+    static func closeAll() {
+        for wc in windows { wc.window?.contentViewController = nil; wc.close() }
+        windows.removeAll()
+    }
+
     /// The attachment an entry carries (V3) or refers to (V4, looked up in
     /// the database of the window's session).
     static func attachment(of e: Entry, on w: NSWindow) -> EntryAttachment? {

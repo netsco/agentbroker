@@ -44,12 +44,23 @@ nonisolated enum AuditLog {
         let url = fileURL
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
-        if !FileManager.default.fileExists(atPath: url.path) {
-            FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
+        // One open that creates-or-appends (no create/truncate race between the app and the
+        // extension), never through a symlink; each record is one write of a whole line.
+        let fd = open(url.path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        if fd >= 0 {
+            defer { close(fd) }
+            var st = stat()
+            if fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG {
+                line.withUnsafeBytes { buf in
+                    var off = 0
+                    while off < buf.count {
+                        let n = write(fd, buf.baseAddress! + off, buf.count - off)
+                        if n < 0 { if errno == EINTR { continue }; break }
+                        off += n
+                    }
+                }
+            }
         }
-        // O_APPEND writes of one line are atomic enough for two writers (app + extension).
-        let fd = open(url.path, O_WRONLY | O_APPEND)
-        if fd >= 0 { _ = line.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }; close(fd) }
         logger.notice("\(r.sourceLabel, privacy: .public) \(r.event, privacy: .public) decision=\(r.decision ?? "-", privacy: .public) client=\(r.client ?? "-", privacy: .public) process=\(r.process ?? "-", privacy: .public) entries=\((r.entries ?? []).joined(separator: ","), privacy: .private)")
     }
 

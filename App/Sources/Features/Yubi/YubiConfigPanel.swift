@@ -44,7 +44,7 @@ struct YubiConfigView: View {
             Text(L("YubiKey Configuration")).font(.headline)
             HStack {
                 Text(L("YubiKey Serial Number:"))
-                Text(serial).font(.body.monospacedDigit()).textSelection(.enabled)
+                Text(monitor.present ? serial : L("No YubiKey found")).font(.body.monospacedDigit()).textSelection(.enabled)
                     .frame(minWidth: 90, alignment: .leading)
                     .foregroundStyle(enabled ? .primary : .secondary)
             }
@@ -105,7 +105,7 @@ struct YubiConfigView: View {
     }
 
     private var secretText: String {
-        guard monitor.present else { return L("Insert your YubiKey") }
+        guard monitor.present else { return L("Insert your YubiKey to see or set its secret") }
         guard let s = secret else { return "" }
         let t = YubiPasskey.secretKeyText(s)
         return hidden ? String(repeating: "*", count: t.count) : t

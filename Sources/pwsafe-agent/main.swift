@@ -72,32 +72,41 @@ func runWithSecrets(_ cmd: [String], env secrets: [String: String], cwd: String?
     p.standardOutput = outPipe; p.standardError = errPipe
     p.standardInput = FileHandle.nullDevice
     final class Buf: @unchecked Sendable { var data = Data() }
+    final class Red: @unchecked Sendable { var r: StreamingRedactor; init(_ r: StreamingRedactor) { self.r = r } }
     let outB = Buf(), errB = Buf()
+    let outR = Red(StreamingRedactor(secrets: secrets)), errR = Red(StreamingRedactor(secrets: secrets))
     let lock = NSLock()
     outPipe.fileHandleForReading.readabilityHandler = { h in
         let d = h.availableData
         if capture { lock.lock(); outB.data.append(d); lock.unlock() }
-        else if !d.isEmpty { FileHandle.standardOutput.write(Data(AgentProtocol.redact(String(decoding: d, as: UTF8.self), secrets: secrets).utf8)) }
+        else if !d.isEmpty { lock.lock(); let t = outR.r.feed(String(decoding: d, as: UTF8.self)); lock.unlock(); FileHandle.standardOutput.write(Data(t.utf8)) }
     }
     errPipe.fileHandleForReading.readabilityHandler = { h in
         let d = h.availableData
         if capture { lock.lock(); errB.data.append(d); lock.unlock() }
-        else if !d.isEmpty { FileHandle.standardError.write(Data(AgentProtocol.redact(String(decoding: d, as: UTF8.self), secrets: secrets).utf8)) }
+        else if !d.isEmpty { lock.lock(); let t = errR.r.feed(String(decoding: d, as: UTF8.self)); lock.unlock(); FileHandle.standardError.write(Data(t.utf8)) }
     }
     try p.run()
     p.waitUntilExit()
     outPipe.fileHandleForReading.readabilityHandler = nil
     errPipe.fileHandleForReading.readabilityHandler = nil
     var out = outB.data, err = errB.data
-    out.append(outPipe.fileHandleForReading.readDataToEndOfFile())
-    err.append(errPipe.fileHandleForReading.readDataToEndOfFile())
+    let outRest = outPipe.fileHandleForReading.readDataToEndOfFile()
+    let errRest = errPipe.fileHandleForReading.readDataToEndOfFile()
+    if capture {
+        out.append(outRest); err.append(errRest)
+    } else {
+        FileHandle.standardOutput.write(Data((outR.r.feed(String(decoding: outRest, as: UTF8.self)) + outR.r.finish()).utf8))
+        FileHandle.standardError.write(Data((errR.r.feed(String(decoding: errRest, as: UTF8.self)) + errR.r.finish()).utf8))
+    }
     return RunResult(status: p.terminationStatus,
                      stdout: AgentProtocol.redact(String(decoding: out, as: UTF8.self), secrets: secrets),
                      stderr: AgentProtocol.redact(String(decoding: err, as: UTF8.self), secrets: secrets))
 }
 
-func requestSecrets(_ refs: [String: AgentProtocol.SecretRef], mode: AgentProtocol.Mode, reason: String?, command: [String]?, client: String) -> AgentProtocol.Response {
-    Bridge.send(.init(op: .secrets, mode: mode, refs: refs, reason: reason, command: command, client: client))
+func requestSecrets(_ refs: [String: AgentProtocol.SecretRef], mode: AgentProtocol.Mode, reason: String?, command: [String]?, client: String,
+                    cwd: String? = FileManager.default.currentDirectoryPath) -> AgentProtocol.Response {
+    Bridge.send(.init(op: .secrets, mode: mode, refs: refs, reason: reason, command: command, client: client, cwd: mode == .inject ? cwd : nil))
 }
 
 // MARK: - CLI
@@ -248,10 +257,11 @@ final class MCPServer {
                 return text("command (array) and env (object) are required", error: true)
             }
             let refs = env.mapValues(AgentProtocol.SecretRef.init(parsing:))
-            let r = requestSecrets(refs, mode: .inject, reason: a["reason"] as? String, command: command, client: client)
+            let cwd = (a["cwd"] as? String) ?? FileManager.default.currentDirectoryPath
+            let r = requestSecrets(refs, mode: .inject, reason: a["reason"] as? String, command: command, client: client, cwd: cwd)
             guard r.status == .ok, let values = r.values else { return text("Not authorised: \(r.message ?? r.status.rawValue)", error: true) }
             do {
-                let res = try runWithSecrets(command, env: values, cwd: a["cwd"] as? String, capture: true)
+                let res = try runWithSecrets(command, env: values, cwd: cwd, capture: true)
                 var out = "exit status: \(res.status)\n"
                 if !res.stdout.isEmpty { out += "stdout:\n\(res.stdout.prefix(100_000))\n" }
                 if !res.stderr.isEmpty { out += "stderr:\n\(res.stderr.prefix(20_000))\n" }

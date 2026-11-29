@@ -85,7 +85,11 @@ struct AgentRequestView: View {
                     Text(mode == .reveal ? L("An AI agent wants to SEE a secret")
                          : (mode == .autofill ? L("AutoFill wants to fill a login") : L("An AI agent wants to use secrets")))
                         .font(.headline)
-                    Text(request.client ?? "pwsafe-agent").font(.caption).foregroundStyle(.secondary)
+                    // Only verified identity here: the request's own client label is attacker-controlled.
+                    Text(peer.isBundledAgentHelper ? (request.client ?? "pwsafe-agent")
+                         : (peer.isOurAutoFillExtension ? L("Password Safe AutoFill")
+                            : String(format: L("Unverified program: %@"), URL(fileURLWithPath: peer.executable).lastPathComponent)))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             GroupBox {
@@ -103,11 +107,14 @@ struct AgentRequestView: View {
                     }
                     if let c = request.command, !c.isEmpty {
                         row(L("Command"), c.map { $0.contains(" ") ? "'\($0)'" : $0 }.joined(separator: " "), mono: true)
+                        row(L("In folder"), request.cwd ?? L("(not stated)"), mono: true)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
             Text(mode == .reveal
-                 ? L("The value will be returned to the agent and may be stored in its conversation history. Only allow this if you trust the request.")
+                 ? ((request.mode ?? .inject) == .inject
+                    ? L("This request didn't come from Password Safe's own pwsafe-agent, so the secret can't be kept from the requester: approving gives it the value. Only allow this if you trust the request.")
+                    : L("The value will be returned to the agent and may be stored in its conversation history. Only allow this if you trust the request."))
                  : (mode == .autofill
                     ? L("The username and password will be filled into the page or app that asked. Check the website is the one you expect.")
                     : L("The secrets go only into the command's environment; the agent sees its output with the values redacted. Check the command: it could send the secrets elsewhere.")))

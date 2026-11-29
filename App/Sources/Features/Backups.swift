@@ -15,9 +15,11 @@ enum BackupsPanel {
         // Upstream SaveIfChanged: Save / Don't Save / Cancel.
         guard owner.confirmClose() else { return }
         let safety = Set(doc.safetyBackups().map(\.url))
-        let items = (doc.backups() + doc.safetyBackups())
+        let manual = ManualBackups.list(for: doc.url)
+        let manualURLs = Set(manual.map(\.url))
+        let items = (doc.backups() + doc.safetyBackups() + manual)
             .sorted { ($0.date, $0.url.lastPathComponent) > ($1.date, $1.url.lastPathComponent) }
-            .map { BackupRow(info: $0, isSafety: safety.contains($0.url)) }
+            .map { BackupRow(info: $0, isSafety: safety.contains($0.url), isManual: manualURLs.contains($0.url)) }
         let host = HostedSheet()
         let view = BackupListView(title: L("Restore from Backup"),
                                   message: String(format: L("Choose a backup of %@ to restore. The current database is backed up first."), doc.url.lastPathComponent),
@@ -140,9 +142,10 @@ extension DatabaseSession {
 struct BackupRow: Identifiable, Hashable {
     let info: BackupInfo
     let isSafety: Bool
+    var isManual = false
     var id: URL { info.url }
     var name: String { info.url.lastPathComponent }
-    var kind: String { isSafety ? L("Safety archive") : L("Intermediate backup") }
+    var kind: String { isManual ? L("Manual backup") : (isSafety ? L("Safety archive") : L("Intermediate backup")) }
     var date: String { DateFormatter.localizedString(from: info.date, dateStyle: .medium, timeStyle: .medium) }
     var size: String { ByteCountFormatter.string(fromByteCount: Int64(info.size), countStyle: .file) }
 }
@@ -188,5 +191,27 @@ struct BackupListView: View {
         .padding(20)
         .frame(width: 640)
         .onAppear { selection = items.first?.id }
+    }
+}
+
+
+/// Backups made with Manage › Make Backup (saved anywhere the user chose), remembered per database.
+@MainActor
+enum ManualBackups {
+    private static func key(_ db: URL) -> String { "ManualBackups." + db.standardizedFileURL.path }
+
+    static func add(_ backup: URL, for db: URL) {
+        var paths = UserDefaults.standard.stringArray(forKey: key(db)) ?? []
+        paths.removeAll { $0 == backup.path }
+        paths.insert(backup.path, at: 0)
+        UserDefaults.standard.set(Array(paths.prefix(50)), forKey: key(db))
+    }
+
+    /// Existing ones only; vanished files are dropped from the list.
+    static func list(for db: URL) -> [BackupInfo] {
+        let paths = UserDefaults.standard.stringArray(forKey: key(db)) ?? []
+        let infos = paths.compactMap { BackupInfo.of(URL(fileURLWithPath: $0)) }
+        if infos.count != paths.count { UserDefaults.standard.set(infos.map(\.url.path), forKey: key(db)) }
+        return infos
     }
 }

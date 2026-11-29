@@ -600,7 +600,10 @@ extension MainWindowController: NSMenuItemValidation, NSMenuDelegate, NSToolbarI
         p.nameFieldStringValue = u.deletingPathExtension().lastPathComponent + "_" + DatabaseDocument.timestampString() + ".bak"
         p.beginSheetModal(for: w) { r in
             guard r == .OK, let dest = p.url else { return }
-            do { try DatabaseDocument.copyDurably(from: u, to: dest) } catch { Alerts.error(L("Backup failed"), info: error.localizedDescription) }
+            do {
+                try DatabaseDocument.copyDurably(from: u, to: dest)
+                ManualBackups.add(dest, for: u)   // so Restore from Backup lists it
+            } catch { Alerts.error(L("Backup failed"), info: error.localizedDescription) }
         }
     }
 

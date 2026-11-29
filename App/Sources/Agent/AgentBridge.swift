@@ -120,7 +120,15 @@ final class AgentBridge {
             })
         case .secrets:
             guard let refs = req.refs, !refs.isEmpty, refs.count <= 20 else { return .init(status: .error, message: "No secrets requested.") }
-            let mode = req.mode ?? .inject
+            // AutoFill has its own, signature-checked operations; it can't be claimed here.
+            guard req.mode != .autofill else {
+                AgentAudit.shared.record(.init(event: "request", peer: peer, req: req, decision: "rejected", detail: "autofill mode on a secrets request"))
+                return .init(status: .denied, message: "Invalid mode.")
+            }
+            // "Inject" is only trustworthy when the requester is our own bundled pwsafe-agent
+            // (verified by code identity); anything else gets the values, so it's a reveal.
+            let mode: AgentProtocol.Mode = (req.mode ?? .inject) == .inject && peer.isBundledAgentHelper ? .inject : .reveal
+            let generation = s.lockGeneration
             // Resolve each reference among the entries the user has opened to agents.
             var resolved: [(name: String, ref: AgentProtocol.SecretRef, entry: Entry)] = []
             for (name, ref) in refs.sorted(by: { $0.key < $1.key }) {
@@ -132,7 +140,11 @@ final class AgentBridge {
                 }
                 resolved.append((name, ref, c[0]))
             }
-            let grantKey = AgentGrants.Key(client: peer.executable, command: req.command ?? [], items: resolved.map { "\($0.entry.uuid.uuidString):\($0.ref.field)" }.sorted())
+            // A grant covers exactly: requesting process chain, command, working directory,
+            // and each variable name → entry/field.
+            let grantKey = AgentGrants.Key(client: peer.executable + " ← " + peer.summary + " cwd=" + (req.cwd ?? "?"),
+                                           command: req.command ?? [],
+                                           items: resolved.map { "\($0.name)=\($0.entry.uuid.uuidString):\($0.ref.field)" }.sorted())
             var how = "grant"
             if !(mode == .inject && AgentGrants.shared.isGranted(grantKey)) {
                 guard let decision = AgentAuthorization.ask(request: req, mode: mode, peer: peer,
@@ -141,10 +153,19 @@ final class AgentBridge {
                     return .init(status: .denied, message: "The user denied the request.")
                 }
                 how = decision.method
+                // The database may have been locked while the prompt was open.
+                guard !s.isLocked, s.lockGeneration == generation else {
+                    AgentAudit.shared.record(.init(event: "request", peer: peer, req: req, decision: "locked", detail: "locked during approval"))
+                    return .init(status: .locked, message: "The database was locked.")
+                }
                 if let minutes = decision.grantMinutes, mode == .inject { AgentGrants.shared.grant(grantKey, minutes: minutes) }
             }
+            guard !s.isLocked, s.lockGeneration == generation else { return .init(status: .locked, message: "The database was locked.") }
             var values: [String: String] = [:]
-            for r in resolved {
+            for r0 in resolved {
+                // Re-read the entry from the live database (never use values captured before the prompt).
+                guard let fresh = s.entry(r0.entry.uuid) else { return .init(status: .notFound, message: "The entry no longer exists.") }
+                let r = (name: r0.name, ref: r0.ref, entry: fresh)
                 let src = s.db.base(of: r.entry).flatMap { b -> Entry? in if case .shortcut = r.entry.kind { b } else { nil } } ?? r.entry
                 let value: String?
                 if r.ref.field.lowercased() == "totp" {
@@ -172,6 +193,31 @@ nonisolated struct PeerInfo: Sendable {
     let chain: [String]
     /// Verified by code signature (audit token): our AutoFill extension, same team as this app.
     var isOurAutoFillExtension = false
+    /// Verified by code identity (audit token cdhash == the bundled helper's): our pwsafe-agent.
+    var isBundledAgentHelper = false
+
+    /// True if the peer is exactly the pwsafe-agent binary shipped inside this app (same code
+    /// directory hash), so its promise to inject rather than reveal can be trusted.
+    static func verifyBundledAgent(_ token: audit_token_t) -> Bool {
+        let path = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/pwsafe-agent")
+        var staticCode: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(path as CFURL, [], &staticCode) == errSecSuccess, let staticCode,
+              SecStaticCodeCheckValidity(staticCode, [], nil) == errSecSuccess else { return false }
+        var sInfo: CFDictionary?
+        guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &sInfo) == errSecSuccess,
+              let want = (sInfo as? [String: Any])?[kSecCodeInfoUnique as String] as? Data else { return false }
+        var tok = token
+        let tokenData = Data(bytes: &tok, count: MemoryLayout<audit_token_t>.size)
+        var guest: SecCode?
+        guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributeAudit: tokenData] as CFDictionary, [], &guest) == errSecSuccess,
+              let guest, SecCodeCheckValidity(guest, [], nil) == errSecSuccess else { return false }
+        var gStatic: SecStaticCode?
+        guard SecCodeCopyStaticCode(guest, [], &gStatic) == errSecSuccess, let gStatic else { return false }
+        var gInfo: CFDictionary?
+        guard SecCodeCopySigningInformation(gStatic, SecCSFlags(rawValue: kSecCSSigningInformation), &gInfo) == errSecSuccess,
+              let got = (gInfo as? [String: Any])?[kSecCodeInfoUnique as String] as? Data else { return false }
+        return got == want
+    }
 
     static let autoFillBundleID = "org.pwsafe.mac.PasswordSafe.AutoFill"
 
@@ -258,6 +304,7 @@ extension AgentBridge {
                 return .init(status: .notFound, message: "No such entry.")
             }
             let title = e.group.isEmpty ? e.title : e.group + "." + e.title
+            let generation = s.lockGeneration
             guard AutoFillShared.matches(s.db, serviceHosts: hosts).contains(where: { $0.uuid == e.uuid }) else {
                 rec.decision = "rejected"; rec.entries = [title]; rec.detail = "entry doesn't match the requesting site"
                 AgentAudit.shared.record(rec)
@@ -267,6 +314,10 @@ extension AgentBridge {
                                                         items: [(hosts.joined(separator: ", "), "username and password", e)], session: s) else {
                 rec.decision = "denied"; rec.entries = [title]; AgentAudit.shared.record(rec)
                 return .init(status: .denied, message: "The user denied the request.")
+            }
+            guard !s.isLocked, s.lockGeneration == generation, let e = s.entry(id) else {
+                rec.decision = "locked"; rec.entries = [title]; AgentAudit.shared.record(rec)
+                return .init(status: .locked, message: "locked")
             }
             let r = s.db.base(of: e).flatMap { b -> Entry? in if case .shortcut = e.kind { b } else { nil } } ?? e
             s.noteAccess(e.uuid)
@@ -353,6 +404,7 @@ nonisolated final class AgentConnectionHandler: @unchecked Sendable {
         let req = try? JSONDecoder().decode(AgentProtocol.Request.self, from: buf)
         var peer = PeerInfo(pid: pid)
         peer.isOurAutoFillExtension = haveToken && PeerInfo.verifyAutoFillExtension(token)
+        peer.isBundledAgentHelper = haveToken && PeerInfo.verifyBundledAgent(token)
         let sem = DispatchSemaphore(value: 0)
         final class Box: @unchecked Sendable { var data = Data() }
         let box = Box()

@@ -57,7 +57,7 @@ import PasswordSafeCore
     /// One menu item for both KeePass V1 formats; the file's extension picks CSV or TXT.
     static func importKeePass(session: DatabaseSession, window: NSWindow?) {
         guard !session.isReadOnly, !session.isLocked else { NSSound.beep(); return }
-        openFile(window, title: L("Import a KeePass Text File"), types: [.commaSeparatedText, .plainText, .data], session: session) { url, data in
+        openFile(window, title: L("Import a KeePass Text File"), types: [.commaSeparatedText, .plainText], session: session) { url, data in
             let csv = url.pathExtension.lowercased() == "csv"
             let r = csv ? KeePassImport.importCSV(data, into: session.db) : KeePassImport.importTXT(data, into: session.db)
             guard apply(r, session: session, action: L("Import KeePass")) else { return }
@@ -357,12 +357,25 @@ import PasswordSafeCore
     }
 }
 
-/// Exported files are created 0600 from the start (never written then chmod-ed).
+/// Exported files are created 0600 from the start, written to a temp file and renamed into
+/// place (atomic), and never over an open database or any Password Safe database file.
 enum SecureFile {
     static func write(_ data: Data, to url: URL) throws {
-        let fd = Darwin.open(url.path, O_CREAT | O_TRUNC | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else { throw PWSError.io(String(format: L("Couldn't create %@: %@"), url.lastPathComponent, String(cString: strerror(errno)))) }
-        defer { Darwin.close(fd) }
+        let target = url.resolvingSymlinksInPath().standardizedFileURL
+        let openDBs = AppController.shared.windows.compactMap { $0.session.url?.resolvingSymlinksInPath().standardizedFileURL.path }
+        if openDBs.contains(target.path) {
+            throw PWSError.io(L("You can't export over a database that is open. Choose a different file name."))
+        }
+        // V4 detection needs the whole file (key blocks); databases are small.
+        if let existing = try? Data(contentsOf: target), DatabaseCodec.detect(existing) != nil {
+            throw PWSError.io(L("That file is a Password Safe database; exporting would overwrite it. Choose a different file name."))
+        }
+        let dir = target.deletingLastPathComponent()
+        let tmp = dir.appendingPathComponent(".\(target.lastPathComponent).\(UUID().uuidString.prefix(8)).tmp")
+        let fd = Darwin.open(tmp.path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw PWSError.io(String(format: L("Couldn't create %@: %@"), target.lastPathComponent, String(cString: strerror(errno)))) }
+        var ok = false
+        defer { Darwin.close(fd); if !ok { unlink(tmp.path) } }
         guard fchmod(fd, 0o600) == 0 else { throw PWSError.io(String(cString: strerror(errno))) }
         try data.withUnsafeBytes { buf in
             var off = 0
@@ -372,6 +385,8 @@ enum SecureFile {
                 off += n
             }
         }
-        _ = fsync(fd)
+        guard fsync(fd) == 0 else { throw PWSError.io(String(cString: strerror(errno))) }
+        guard rename(tmp.path, target.path) == 0 else { throw PWSError.io(String(cString: strerror(errno))) }
+        ok = true
     }
 }

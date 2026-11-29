@@ -170,7 +170,9 @@ public struct PasswordDatabase: Equatable, Sendable {
     /// database is converted first (see `converted(to:)`).
     public func fileForSaving(now: Date = Date(), user: String = NSUserName(), host: String = systemHostName()) -> PWSV3File {
         // converted(to:) also drops any ATTREF, which V3 has no records for.
-        let needsConversion = format != .v3 || entries.contains { $0.attachmentRef != nil }
+        // A V3 file may legitimately carry an opaque 0x1a field (reserved for V4): keep it.
+        // Only references to V4 attachment records we actually hold are translated.
+        let needsConversion = format != .v3 || entries.contains { e in e.attachmentRef.map { attachment($0) != nil } ?? false }
         let db = (needsConversion ? converted(to: .v3) : self).stamped(now: now, user: user, host: host)
         return PWSV3File(header: db.header, records: db.entries.map(\.fields), iterations: db.iterations)
     }

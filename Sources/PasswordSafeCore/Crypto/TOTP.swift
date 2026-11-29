@@ -74,6 +74,7 @@ public struct TOTPParameters: Equatable, Hashable, Sendable {
 
     /// Seconds remaining in the current step.
     public func secondsRemaining(at time: Date) -> Int {
+        guard timeStep > 0 else { return 0 }
         let t = Int64(time.timeIntervalSince1970.rounded(.down)) - startTime
         return timeStep - Int(((t % Int64(timeStep)) + Int64(timeStep)) % Int64(timeStep))
     }

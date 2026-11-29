@@ -14,7 +14,7 @@ import Testing
 
     @Test func redaction() {
         let out = AgentProtocol.redact("token=abcd1234 and abcd1234 again; short=ab", secrets: ["T": "abcd1234", "S": "ab"])
-        #expect(out == "token=[REDACTED:T] and [REDACTED:T] again; short=ab") // values < 4 chars aren't redacted
+        #expect(out == "token=[REDACTED:T] and [REDACTED:T] again; short=[REDACTED:S]") // short secrets too
     }
 
     @Test func matching() {
@@ -47,5 +47,18 @@ import Testing
         #expect(p.length == 16)
         #expect(p.minDigits == 2 && p.minLowercase == 3 && p.minSymbols == 4 && p.minUppercase == 5)
         #expect(p.encoded == "f000010002003004005")
+    }
+}
+
+
+@Suite struct StreamingRedactionTests {
+    @Test func secretSplitAcrossChunksIsRedacted() {
+        var r = StreamingRedactor(secrets: ["T": "s3cr3tvalue"])
+        var out = r.feed("prefix s3cr")
+        out += r.feed("3tval")
+        out += r.feed("ue suffix")
+        out += r.finish()
+        #expect(out == "prefix [REDACTED:T] suffix")
+        #expect(!out.contains("s3cr"))
     }
 }

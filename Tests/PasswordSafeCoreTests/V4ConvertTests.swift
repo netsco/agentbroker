@@ -37,3 +37,25 @@ import Testing
         _ = try PWSV3File.read(try Data(contentsOf: v3URL), passphrase: pass)   // a genuine V3 file
     }
 }
+
+@Suite struct ReviewRegressionTests {
+    /// Codex #11: a V3 entry's opaque 0x1a field must survive an ordinary save.
+    @Test func opaqueV3Field0x1aIsKept() throws {
+        var db = PasswordDatabase(name: "x")
+        var e = Entry(title: "t"); e.password = "p"
+        e.setRaw(0x1a, Data((0..<16).map { UInt8($0) }))
+        db.update(e)
+        let f = db.fileForSaving()
+        #expect(f.records[0].contains { $0.type == 0x1a && $0.data.count == 16 })
+        let back = try PWSV3File.read(try f.write(passphrase: "pw"), passphrase: "pw")
+        #expect(back.records[0].contains { $0.type == 0x1a })
+    }
+
+    /// Codex #15: a zero time step must not crash or produce codes.
+    @Test func zeroTOTPStepIsIgnored() {
+        var e = Entry(title: "t"); e.twoFactorKey = "JBSWY3DPEHPK3PXP"
+        e.setRaw(FieldType.totpTimeStep, Data([0]))
+        #expect(e.totp == nil)
+        #expect(TOTPParameters(base32Secret: "JBSWY3DPEHPK3PXP", timeStep: 0).secondsRemaining(at: Date()) == 0)
+    }
+}

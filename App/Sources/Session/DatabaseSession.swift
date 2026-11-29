@@ -47,7 +47,7 @@ final class DatabaseSession: ObservableObject {
 
     /// Applies a change with undo. `touched` lists entries to mark as changed.
     func perform(_ actionName: String, touched: [UUID] = [], _ change: (inout PasswordDatabase) -> Void) {
-        guard !isLocked else { return }
+        guard !isLocked else { NSSound.beep(); return }
         guard !isReadOnly else { NSSound.beep(); return }
         let before = db, beforeChanged = changedSinceSave
         var after = db
@@ -94,7 +94,8 @@ final class DatabaseSession: ObservableObject {
 
     @discardableResult
     func save(force: Bool = false) -> Bool {
-        guard let document else { return false }
+        // Never save while locked: `db` is an empty placeholder then (e.g. a late async completion).
+        guard let document, !isLocked else { return false }
         do {
             try document.save(db, force: force)
             stampSaveMetadata()
@@ -129,7 +130,7 @@ final class DatabaseSession: ObservableObject {
     }
 
     func saveAs(_ newURL: URL) -> Bool {
-        guard let document else { return false }
+        guard let document, !isLocked else { return false }
         do {
             try document.saveAs(db, to: newURL)
             stampSaveMetadata()
@@ -151,7 +152,7 @@ final class DatabaseSession: ObservableObject {
     /// in-memory passphrase and the database are restored, so the file on disk
     /// (still encrypted with `old`) and the session agree.
     func changeMasterPassword(from oldPassphrase: String, to p: String, clearYubiSecret: Bool = false) -> Bool {
-        guard let document else { return false }
+        guard let document, !isLocked else { return false }
         let old = db
         document.changePassphrase(p)
         var updated = db
@@ -171,17 +172,37 @@ final class DatabaseSession: ObservableObject {
 
     // MARK: Locking
 
+    /// Incremented on every lock: work that started before a lock (e.g. a pending
+    /// AI-agent approval) compares generations and gives up if they differ.
+    private(set) var lockGeneration = 0
+    /// Unsaved changes kept *encrypted* (with the master password) when the
+    /// pre-lock save failed; restored, still unsaved, on unlock.
+    private var sealedUnsaved: Data?
+
     /// Locks: saves pending changes, then drops the decrypted data from memory.
+    /// Locking always happens (it's a security action): if the save fails, the
+    /// unsaved changes are encrypted in memory instead of being lost or left visible.
     @discardableResult
     func lock() -> Bool {
-        guard !isLocked, document != nil else { return false }
-        if isDirty && !isReadOnly && !save() { return false }
+        guard !isLocked, let document else { return false }
+        if isDirty && !isReadOnly {
+            do {
+                try document.save(db)
+                stampSaveMetadata()
+                isDirty = false
+                AutoFillManager.shared.sessionUpdated(self)
+            } catch {
+                sealedUnsaved = try? document.seal(db)
+                lastError = error.localizedDescription
+            }
+        }
         Clipboard.shared.clearIfOurs()
         AgentGrants.shared.revokeAll()
+        AttachmentSupport.closeAll()
+        lockGeneration += 1
         nameWhileLocked = displayName
         db = PasswordDatabase(file: PWSV3File(header: [], records: []))
         undoManager.removeAllActions()
-        changedSinceSave = []
         isLocked = true
         changed.send()
         return true
@@ -190,10 +211,21 @@ final class DatabaseSession: ObservableObject {
     func unlock(passphrase: String) throws {
         guard isLocked, let document else { return }
         guard document.verifyPassphrase(passphrase) else { throw PWSError.wrongPassphrase }
-        db = try document.reload(passphrase: passphrase)   // V3 or V4
-        isDirty = false
+        if let sealed = sealedUnsaved {
+            db = try document.unseal(sealed, passphrase: passphrase)
+            sealedUnsaved = nil
+            isDirty = true            // still unsaved; the user can retry Save
+        } else {
+            db = try document.reload(passphrase: passphrase)   // V3 or V4
+            isDirty = false
+            changedSinceSave = []
+        }
         isLocked = false
         changed.send()
+        if let e = lastError, isDirty {
+            Alerts.error(L("Your changes couldn't be saved before locking"),
+                         info: e + "\n\n" + L("They have been kept and are shown again now, but are not saved yet. Use File › Save or Save As."))
+        }
         AutoFillManager.shared.sessionUpdated(self)
     }
 

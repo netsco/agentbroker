@@ -88,6 +88,13 @@ public struct BackupInfo: Identifiable, Hashable, Sendable {
     public var date: Date
     public var size: Int
     public var id: URL { url }
+    public init(url: URL, date: Date, size: Int) { self.url = url; self.date = date; self.size = size }
+
+    /// Info for an arbitrary file (e.g. a Manage › Make Backup copy), or nil if it's gone.
+    public static func of(_ url: URL) -> BackupInfo? {
+        guard let v = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]), let d = v.contentModificationDate else { return nil }
+        return BackupInfo(url: url, date: d, size: v.fileSize ?? 0)
+    }
 }
 
 /// An open database file: owns the lock and the passphrase for re-saving.
@@ -176,6 +183,16 @@ public final class DatabaseDocument: @unchecked Sendable {
     public var masterPasswordCount: Int { max(keyBlocks.count, 1) }
 
     /// Decrypts the file on disk again (e.g. to unlock), whatever its format.
+    /// Encrypts `db` with this document's passphrase without touching disk
+    /// (used to keep unsaved changes while locked when a save failed).
+    public func seal(_ db: PasswordDatabase) throws -> Data {
+        try DatabaseCodec.file(for: db, keyBlocks: keyBlocks).write(passphrase: passphrase)
+    }
+
+    public func unseal(_ data: Data, passphrase p: String) throws -> PasswordDatabase {
+        try DatabaseCodec.decode(data, passphrase: p).0
+    }
+
     public func reload(passphrase p: String) throws -> PasswordDatabase {
         let data: Data
         do { data = try Data(contentsOf: url) } catch { throw PWSError.io("Couldn't read \(url.lastPathComponent): \(error.localizedDescription)") }
@@ -217,6 +234,11 @@ public final class DatabaseDocument: @unchecked Sendable {
 
                 let backupURL = try backUpCurrentFile()
 
+                // Last-moment checks: still our lock, and nobody changed the file meanwhile.
+                if let lock, !lock.isOwned {
+                    throw PWSError.locked(by: LockFile.readHolder(lock.url) ?? "another process")
+                }
+                if !force && changedOnDisk() { throw PWSError.fileChangedOnDisk }
                 guard rename(tmp.path, url.path) == 0 else {
                     throw PWSError.io("Couldn't replace the database: \(String(cString: strerror(errno)))")
                 }
@@ -282,9 +304,13 @@ public final class DatabaseDocument: @unchecked Sendable {
         if !ok { unlink(url.path); throw PWSError.io("Couldn't write \(url.lastPathComponent): \(String(cString: strerror(err)))") }
     }
 
-    static func fsyncDirectory(_ dir: URL) {
+    /// Flushes the directory entry; falls back to fsync. False if neither worked.
+    @discardableResult
+    static func fsyncDirectory(_ dir: URL) -> Bool {
         let fd = Darwin.open(dir.path, O_RDONLY)
-        if fd >= 0 { _ = fcntl(fd, F_FULLFSYNC); Darwin.close(fd) }
+        guard fd >= 0 else { return false }
+        defer { Darwin.close(fd) }
+        return fcntl(fd, F_FULLFSYNC) == 0 || fsync(fd) == 0
     }
 
     // MARK: Backups
@@ -346,8 +372,8 @@ public final class DatabaseDocument: @unchecked Sendable {
         let tmp = dir.appendingPathComponent(".\(dest.lastPathComponent).\(UUID().uuidString.prefix(8)).tmp")
         try Self.writeDurably(current, to: tmp, mode: 0o600)
         guard rename(tmp.path, dest.path) == 0 else { unlink(tmp.path); throw PWSError.io("Couldn't write backup: \(String(cString: strerror(errno)))") }
-        Self.fsyncDirectory(dir)
-        pruneIntermediateBackups()
+        // Only delete older backups once the new one is known to be durable.
+        if Self.fsyncDirectory(dir) { pruneIntermediateBackups() }
         return dest
     }
 
@@ -403,8 +429,7 @@ public final class DatabaseDocument: @unchecked Sendable {
         let tmp = dir.appendingPathComponent(".\(dest.lastPathComponent).tmp")
         try Self.writeDurably(current, to: tmp, mode: 0o600)
         guard rename(tmp.path, dest.path) == 0 else { unlink(tmp.path); throw PWSError.io("Couldn't write safety backup: \(String(cString: strerror(errno)))") }
-        Self.fsyncDirectory(dir)
-        pruneSafetyArchive(dir)
+        if Self.fsyncDirectory(dir) { pruneSafetyArchive(dir) }
         return dest
     }
 
@@ -507,19 +532,27 @@ final class LockFile: @unchecked Sendable {
             let v = s.value; return [UInt8(v & 0xff), UInt8((v >> 8) & 0xff), UInt8((v >> 16) & 0xff), UInt8(v >> 24)]
         }
         for attempt in 0..<2 {
-            let fd = Darwin.open(lu.path, O_CREAT | O_EXCL | O_WRONLY, 0o600)
+            let fd = Darwin.open(lu.path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0o600)
             if fd >= 0 {
                 _ = payload.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+                _ = fsync(fd)
                 Darwin.close(fd)
-                return LockFile(url: lu)
+                return LockFile(url: lu, payload: Data(payload))
             }
             guard errno == EEXIST, attempt == 0 else { break }
             let holder = readHolder(lu)
-            if force || isStale(holder) {
-                unlink(lu.path)
-                continue
+            guard force || isStale(holder) else { throw PWSError.locked(by: holder ?? "another process") }
+            // Break the stale lock under an exclusive flock on it, re-checking the holder
+            // by path once we have it: two processes recovering at once are serialised,
+            // and the loser sees the winner's fresh lock instead of deleting it.
+            let gfd = Darwin.open(lu.path, O_RDONLY | O_NOFOLLOW)
+            if gfd >= 0 {
+                flock(gfd, LOCK_EX)
+                let again = readHolder(lu)
+                if again == holder, force || isStale(again) { unlink(lu.path) }
+                flock(gfd, LOCK_UN)
+                Darwin.close(gfd)
             }
-            throw PWSError.locked(by: holder ?? "another process")
         }
         throw PWSError.io("Couldn't create lock file \(lu.lastPathComponent): \(String(cString: strerror(errno)))")
     }
@@ -548,12 +581,16 @@ final class LockFile: @unchecked Sendable {
         return kill(pid, 0) != 0 && errno == ESRCH
     }
 
-    private init(url: URL) { self.url = url }
+    private let payload: Data
+    private init(url: URL, payload: Data) { self.url = url; self.payload = payload }
+
+    /// The lock file still holds exactly what we wrote.
+    var isOwned: Bool { held && (try? Data(contentsOf: url)) == payload }
 
     func release() {
         guard held else { return }
         held = false
-        unlink(url.path)
+        if (try? Data(contentsOf: url)) == payload { unlink(url.path) } // never remove someone else's lock
     }
 
     deinit { release() }

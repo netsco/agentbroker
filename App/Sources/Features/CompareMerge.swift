@@ -62,9 +62,11 @@ import PasswordSafeCore
             guard case .ok(let pass, _) = r else { return }
             let other: PasswordDatabase
             do {
-                let (doc, db) = try DatabaseDocument.open(url: url, passphrase: pass, readOnly: true)
+                let (doc, db) = try DatabaseDocument.open(url: url, passphrase: pass, readOnly: true,
+                                                          backupPolicy: BackupPolicy(enabled: false, safetyArchive: nil))
                 doc.close()
-                other = db
+                // V4 attachments live in separate records; embed them so merged/copied entries keep them.
+                other = db.format == .v4 ? db.converted(to: .v3) : db
             } catch PWSError.wrongPassphrase {
                 Alerts.error(L("Incorrect passkey, not a Password Safe database, or a corrupt database. (Backup database has same name as original, with '.bak' appended)"))
                 return

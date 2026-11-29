@@ -89,7 +89,9 @@ struct AEBasicTab: View {
                         Menu {
                             ForEach(m.groups, id: \.self) { g in Button(g) { m.edits.group = g } }
                         } label: { Image(systemName: "chevron.down") }
-                        .menuStyle(.borderlessButton).fixedSize()
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .focusable(false)
+                        .help(L("Choose an existing group"))
                     }
                     .disabled(ro)
                 }
