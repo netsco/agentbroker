@@ -20,31 +20,7 @@ func eprint(_ s: String) { FileHandle.standardError.write(Data((s + "\n").utf8))
 
 enum Bridge {
     static func send(_ req: AgentProtocol.Request) -> AgentProtocol.Response {
-        let path = AgentProtocol.socketURL.path
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { return .init(status: .error, message: "socket() failed") }
-        defer { close(fd) }
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let bytes = Array(path.utf8)
-        guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else { return .init(status: .error, message: "socket path too long") }
-        withUnsafeMutableBytes(of: &addr.sun_path) { p in for (i, b) in bytes.enumerated() { p[i] = b } }
-        let ok = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
-        guard ok == 0 else {
-            return .init(status: .error, message: "Password Safe isn't running, or agent access is turned off (Manage › AI Agent Access…).")
-        }
-        guard let data = try? AgentProtocol.encode(req) else { return .init(status: .error, message: "encode failed") }
-        _ = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
-        // Read one line (the app may wait on the user for a while).
-        var buf = Data(), chunk = [UInt8](repeating: 0, count: 4096)
-        while true {
-            let n = read(fd, &chunk, chunk.count)
-            if n <= 0 { break }
-            buf.append(contentsOf: chunk[0..<n])
-            if chunk[0..<n].contains(0x0a) { break }
-        }
-        if let nl = buf.firstIndex(of: 0x0a) { buf = buf[..<nl] }
-        return (try? JSONDecoder().decode(AgentProtocol.Response.self, from: buf)) ?? .init(status: .error, message: "no response from Password Safe")
+        AgentClient.send(req, notRunning: "Password Safe isn't running, or agent access is turned off (Manage › AI Agent Access…).")
     }
 }
 

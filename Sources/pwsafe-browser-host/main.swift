@@ -1,0 +1,102 @@
+// pwsafe-browser-host — native messaging host for the Password Safe Chrome/Edge extension.
+//
+// The browser starts this program and talks to it over stdin/stdout (each message is a
+// 4-byte little-endian length followed by JSON). It forwards AutoFill requests to the
+// Password Safe app, which checks that this exact binary was started by a signed browser,
+// asks the user to approve every fill and logs every request. Nothing but framed
+// messages may be written to stdout.
+
+import Darwin
+import Foundation
+import PasswordSafeCore
+
+/// The extension allowed to use this host (fixed by the "key" in its manifest).
+let allowedOrigins: Set<String> = ["chrome-extension://emfggpamhdjhopcbmjgpcfgmlgglakao/"]
+
+func eprint(_ s: String) { FileHandle.standardError.write(Data(("pwsafe-browser-host: " + s + "\n").utf8)) }
+
+// Chrome and Edge pass the calling extension's origin as the first argument.
+guard CommandLine.arguments.count > 1, allowedOrigins.contains(CommandLine.arguments[1]) else {
+    eprint("refusing: not started by the Password Safe browser extension")
+    exit(1)
+}
+
+struct Message: Decodable {
+    var id: Int?
+    var op: String
+    /// The page origin as the browser reported it to the extension's background worker.
+    var origin: String?
+    var query: String?
+    var entryID: String?
+    var database: String?
+    var username: String?
+    var browser: String?
+}
+
+struct Reply: Encodable {
+    var id: Int?
+    var status: String
+    var message: String?
+    var services: [AgentProtocol.ServiceInfo]?
+    var values: [String: String]?
+}
+
+func readExactly(_ n: Int) -> Data? {
+    var out = Data(), buf = [UInt8](repeating: 0, count: min(max(n, 1), 65536))
+    while out.count < n {
+        let r = read(0, &buf, min(buf.count, n - out.count))
+        if r < 0 && errno == EINTR { continue }
+        if r <= 0 { return nil }
+        out.append(contentsOf: buf[0..<r])
+    }
+    return out
+}
+
+func send(_ reply: Reply) {
+    guard let body = try? JSONEncoder().encode(reply) else { return }
+    var len = UInt32(body.count).littleEndian
+    var frame = Data(bytes: &len, count: 4)
+    frame.append(body)
+    var off = 0
+    while off < frame.count {
+        let n = frame.withUnsafeBytes { write(1, $0.baseAddress! + off, frame.count - off) }
+        if n < 0 { if errno == EINTR { continue }; exit(1) }
+        off += n
+    }
+}
+
+func host(of origin: String?) -> String? {
+    guard let o = origin, let u = URL(string: o), let scheme = u.scheme?.lowercased(),
+          scheme == "https" || scheme == "http", let h = u.host?.lowercased(), !h.isEmpty else { return nil }
+    return h
+}
+
+func handle(_ m: Message) -> Reply {
+    guard let site = host(of: m.origin) else {
+        return Reply(id: m.id, status: "error", message: "Password Safe only fills logins on web pages.")
+    }
+    let op: AgentProtocol.Request.Op
+    switch m.op {
+    case "list": op = .autofillList
+    case "search": op = .autofillSearch
+    case "fill": op = .autofill
+    case "create": op = .autofillCreate
+    default: return Reply(id: m.id, status: "error", message: "unknown request")
+    }
+    var req = AgentProtocol.Request(op: op, mode: .autofill, client: "Browser extension", hosts: [site],
+                                    entryID: m.entryID, database: m.database, query: m.query)
+    req.username = m.username
+    let r = AgentClient.send(req, notRunning: "Password Safe isn't running. Open it and unlock a database.")
+    return Reply(id: m.id, status: r.status.rawValue, message: r.message, services: r.services, values: r.values)
+}
+
+// Serve messages until the browser closes the pipe (one per sendNativeMessage call,
+// or many over a connectNative port).
+while let lenData = readExactly(4) {
+    let len = Int(lenData.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }.littleEndian)
+    guard len > 0, len < 1_000_000, let body = readExactly(len) else { exit(1) }
+    guard let m = try? JSONDecoder().decode(Message.self, from: body) else {
+        send(Reply(id: nil, status: "error", message: "bad message")); continue
+    }
+    send(handle(m))
+}

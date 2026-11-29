@@ -166,7 +166,8 @@ System: [ ] menu bar extra (tray) on/off; recent entries N; MRU N; MRU on File m
 - [ ] Recent entries list (header RUE)
 
 ## AutoFill (macOS-only addition)
-- [ ] Credential provider extension for Safari / Chrome / apps (needs an Apple Developer Team ID to sign)
+- [x] Credential provider extension for Safari / apps (search, new login, multiple databases)
+- [x] Chrome / Edge / Brave extension via native messaging (same approval and access log)
 
 ## AI agent access (macOS-only addition) — see docs/AI-AGENTS.md
 - [x] pwsafe-agent CLI (list / exec inject / get reveal), bundled in the app

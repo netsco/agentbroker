@@ -8,7 +8,7 @@ import OSLog
 nonisolated struct AuditRecord: Codable, Identifiable, Hashable, Sendable {
     var id = UUID()
     var time = Date()
-    /// "agent" (default when absent) or "autofill".
+    /// "agent" (default when absent), "autofill" (Safari/apps) or "browser" (Chrome/Edge extension).
     var source: String?
     var event: String
     /// Which database served the request.
@@ -26,7 +26,9 @@ nonisolated struct AuditRecord: Codable, Identifiable, Hashable, Sendable {
     var method: String?
     var detail: String?
 
-    var sourceLabel: String { source == "autofill" ? "AutoFill" : "AI agent" }
+    var sourceLabel: String {
+        switch source { case "autofill": "AutoFill"; case "browser": "Browser"; default: "AI agent" }
+    }
 }
 
 nonisolated enum AuditLog {

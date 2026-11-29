@@ -63,6 +63,7 @@ final class AppController: NSObject {
 
     func start() {
         LockTriggers.shared.install()
+        BrowserExtensionSetup.refreshIfEnabled()
         AgentBridge.shared.startIfEnabled()
         StatusItemController.shared.update()
         if let db = LaunchOptions.databaseArgument { open(url: db); return }

@@ -132,12 +132,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             lock.target = self; lock.representedObject = wc
             lock.indentationLevel = 1
             menu.addItem(lock)
-            if !s.isLocked {
-                let re = NSMenuItem(title: L("Recent Entries History"), action: nil, keyEquivalent: "")
-                re.submenu = recentEntriesMenu(for: wc)
-                re.indentationLevel = 1
-                menu.addItem(re)
-            }
+            if !s.isLocked { addRecentEntries(to: menu, for: wc) }
             let dbid = NSMenuItem(title: L("Set Database ID…"), action: #selector(setDatabaseID(_:)), keyEquivalent: "")
             dbid.target = self; dbid.representedObject = wc; dbid.indentationLevel = 1
             menu.addItem(dbid)
@@ -163,24 +158,30 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         return i
     }
 
-    /// Recent Entries submenu (from the database's RUE list, limited to MaxREItems).
-    private func recentEntriesMenu(for wc: MainWindowController) -> NSMenu {
-        let m = NSMenu()
+    /// Recent entries (the database's RUE list, limited to MaxREItems) shown directly under
+    /// the database: title, with group and username underneath; each has the entry actions.
+    private func addRecentEntries(to menu: NSMenu, for wc: MainWindowController) {
         let s = wc.session
-        add(m, L("Clear Recent History"), #selector(clearRecent(_:)), wc)
-        let h1 = NSMenuItem(title: L("Note: Entry format is «Group» «Title» «Username»"), action: nil, keyEquivalent: ""); h1.isEnabled = false
-        let h2 = NSMenuItem(title: L("Note: Empty fields are shown as « »"), action: nil, keyEquivalent: ""); h2.isEnabled = false
-        m.addItem(h1); m.addItem(h2)
-        m.addItem(.separator())
         let maxN = max(AppPrefs.shared.int("MaxREItems"), 0)
         let entries = s.db.recentlyUsed.compactMap(s.entry).prefix(maxN)
+        guard !entries.isEmpty else { return }
+        let head = NSMenuItem(title: L("Recent Entries"), action: nil, keyEquivalent: "")
+        head.isEnabled = false; head.indentationLevel = 1
+        head.attributedTitle = NSAttributedString(string: L("Recent Entries"), attributes: [
+            .font: NSFont.menuFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.secondaryLabelColor])
+        menu.addItem(head)
         for e in entries {
-            let title = [e.group, e.title, e.username].map { "«\($0.isEmpty ? " " : $0)»" }.joined(separator: " ")
-            let it = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let it = NSMenuItem(title: e.title.isEmpty ? L("(untitled)") : e.title, action: nil, keyEquivalent: "")
+            let detail = [e.group.replacingOccurrences(of: ".", with: " › "), e.username].filter { !$0.isEmpty }.joined(separator: " · ")
+            if #available(macOS 14.4, *) { it.subtitle = detail.isEmpty ? nil : detail }
+            else if !detail.isEmpty { it.toolTip = detail }
+            it.image = NSImage(systemSymbolName: "key", accessibilityDescription: nil)
+            it.indentationLevel = 1
             it.submenu = entryMenu(e, wc: wc)
-            m.addItem(it)
+            menu.addItem(it)
         }
-        return m
+        let clear = add(menu, L("Clear Recent Entries"), #selector(clearRecent(_:)), wc)
+        clear.indentationLevel = 1
     }
 
     private struct Target { let wc: MainWindowController; let uuid: UUID }

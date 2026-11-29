@@ -45,7 +45,7 @@ public enum AgentProtocol {
     }
 
     public struct Request: Codable, Sendable {
-        public enum Op: String, Codable, Sendable { case hello, list, secrets, autofillList, autofill, autofillSearch }
+        public enum Op: String, Codable, Sendable { case hello, list, secrets, autofillList, autofill, autofillSearch, autofillCreate }
         public var v = AgentProtocol.version
         public var op: Op
         public var mode: Mode?
@@ -68,6 +68,8 @@ public enum AgentProtocol {
         public var entryID: String?
         /// AutoFill search: text to look for in titles, usernames, URLs and groups.
         public var query: String?
+        /// AutoFill create: a username suggested by the form (the user can change it).
+        public var username: String?
 
         public init(op: Op, mode: Mode? = nil, refs: [String: SecretRef]? = nil, reason: String? = nil, command: [String]? = nil,
                     client: String? = nil, hosts: [String]? = nil, entryID: String? = nil, cwd: String? = nil, database: String? = nil,

@@ -145,24 +145,49 @@ There are two independent layers of backups:
 
 ## Browser AutoFill
 
-Password Safe provides a macOS **AutoFill credential provider extension**. It works in Safari, in Chrome and other Chromium browsers (when they're set to use macOS passwords), and in apps.
+Two ways to fill logins in a browser; both go through the same per-fill approval in the
+app and the same **access log** (Manage › AI Agent Access…, Source column).
 
-1. Manage › **AutoFill…** → *Use this database for AutoFill*. Optionally tick *Unlock AutoFill with Touch ID*.
-2. Open System Settings › General › **AutoFill & Passwords** and turn on Password Safe.
+### Safari and apps: AutoFill extension
+
+Password Safe provides a macOS **AutoFill credential provider extension**, used by Safari
+and native apps. (Chrome and Edge on the Mac use their own password managers, so use the
+browser extension below for them.)
+
+1. Manage › **AutoFill…** → *Use for AutoFill*. Optionally tick *Unlock AutoFill with Touch ID*
+   (without Touch ID: your Mac login password or Apple Watch).
+2. Password Safe asks macOS to enable it; if it can't, turn on Password Safe in System
+   Settings › General › **AutoFill & Passwords**.
 
 How it works:
-- The app keeps an **encrypted** copy of the chosen database in a shared app-group container.
-- It publishes only usernames and websites to macOS, never passwords, so they can appear as suggestions.
-- When you pick a login, the extension asks for the master password, or Touch ID if enabled, decrypts the copy, and fills it in. Nothing decrypted is cached.
+- Logins for the site come from **every open, unlocked database** (the AutoFill database first).
+  Pick one in Safari's list and **approve that single fill** in the app.
+- *Password Safe…* in Safari's list opens a panel to **search all entries** (names and
+  usernames only; filling a login saved for another site shows a warning) or create a
+  **new login** for the site with a generated password.
+- The app publishes only usernames and websites to macOS, never passwords. It keeps an
+  **encrypted** copy of the AutoFill database for the extension: if the app isn't running,
+  the extension unlocks that copy itself (master password, or Touch ID / login password if
+  enabled) and logs the fill.
 
-When the app is running with the AutoFill database unlocked, the extension doesn't
-decrypt anything itself: it asks the app over the same request bridge the AI agents use.
-You pick a login and **approve that single fill in the app's prompt** (website, entry,
-Touch ID or password), and the app records it in the shared **access log**. If the app
-isn't running or the database is locked, the extension falls back to unlocking its
-encrypted copy itself (master password or Touch ID), and logs the fill, cancellation or
-failed unlock to the same log. Either way, every fill appears in Manage › AI Agent Access…
-with source "AutoFill" (site, entry, how it was approved; never the password).
+### Chrome, Edge and Brave: browser extension
+
+1. Manage › **Browser Extension…** → *Turn On*. This registers Password Safe's native
+   messaging host with each installed browser and shows the extension folder.
+2. In the browser: Extensions → **Developer mode** → **Load unpacked** → pick that folder.
+   The extension ID is `emfggpamhdjhopcbmjgpcfgmlgglakao`.
+
+Click into a login field and use the Password Safe button in it, or the toolbar button
+(search all entries, *New login for this site…*). Security:
+- Off until you turn it on; Manage › Browser Extension… turns it off again.
+- The app accepts requests only from its own `pwsafe-browser-host` (checked by code hash)
+  **started by a signed Chrome, Edge or Brave** (checked by code signature), and the host
+  only answers the Password Safe extension ID.
+- The site comes from the browser's record of the tab, not from the page, and the approval
+  shows it as reported by the browser. Filled values go only to the frame that asked,
+  which re-checks its origin first.
+- The extension never sees a password you haven't approved, and has no fallback that
+  unlocks anything itself.
 
 AutoFill needs the app signed with an Apple Developer team; see [Signing](#signing-autofill-touch-id).
 

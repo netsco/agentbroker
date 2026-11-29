@@ -14,17 +14,18 @@ final class AgentBridge {
     private var listenFD: Int32 = -1
     private var source: DispatchSourceRead?
     private let ioQueue = DispatchQueue(label: "pwsafe.agent.io", attributes: .concurrent)
+    var pendingCreate: PendingCreate?
 
     var isEnabled: Bool { AppPrefs.shared.boolDefault("AgentAccessEnabled", false) }
 
     /// The bridge also serves the AutoFill extension when AutoFill is set up.
     var autoFillEnabled: Bool { AutoFillManager.shared.isAvailable && AutoFillManager.shared.databasePath != nil }
 
-    func startIfEnabled() { if isEnabled || autoFillEnabled { start() } }
+    func startIfEnabled() { if isEnabled || autoFillEnabled || Self.browserExtensionEnabled { start() } }
 
     func setEnabled(_ on: Bool) {
         AppPrefs.shared.set("AgentAccessEnabled", on)
-        if on || autoFillEnabled { start() } else { stop() }
+        if on || autoFillEnabled || Self.browserExtensionEnabled { start() } else { stop() }
     }
 
     /// Where the socket lives: the app-group container when signed (so the sandboxed
@@ -116,7 +117,7 @@ final class AgentBridge {
     }
 
     func handle(_ req: AgentProtocol.Request, peer: PeerInfo) -> AgentProtocol.Response {
-        if [.autofillList, .autofill, .autofillSearch].contains(req.op) { return handleAutoFill(req, peer: peer) }
+        if [.autofillList, .autofill, .autofillSearch, .autofillCreate].contains(req.op) { return handleAutoFill(req, peer: peer) }
         guard isEnabled else {
             return .init(status: .denied, message: "AI agent access is turned off in Password Safe (Manage › AI Agent Access…).")
         }
@@ -136,7 +137,7 @@ final class AgentBridge {
         switch req.op {
         case .hello:
             return .init(status: .ok, message: "Password Safe agent bridge v\(AgentProtocol.version)")
-        case .autofillList, .autofill, .autofillSearch:
+        case .autofillList, .autofill, .autofillSearch, .autofillCreate:
             return .init(status: .error, message: "unreachable")
         case .list:
             logRecord(.init(event: "list", peer: peer, req: req, decision: "allowed"))
@@ -233,11 +234,42 @@ nonisolated struct PeerInfo: Sendable {
     var isOurAutoFillExtension = false
     /// Verified by code identity (audit token cdhash == the bundled helper's): our pwsafe-agent.
     var isBundledAgentHelper = false
+    /// Our pwsafe-browser-host (by cdhash), started by a validly signed browser.
+    var isBrowserHost = false
+    /// That browser, e.g. "Chrome" or "Edge".
+    var browserName: String?
+
+    /// Signed browsers allowed to start the native host: team ID → name.
+    static let browserTeams: [String: String] = [
+        "EQHXZ8M8AV": "Chrome",   // Google
+        "UBF8T346G9": "Edge",     // Microsoft
+        "KL8N8XSYF4": "Brave",    // Brave Software
+    ]
+
+    /// The browser that started `pid`, if its parent is validly signed by a known browser team.
+    static func verifiedBrowserParent(of pid: pid_t) -> String? {
+        var info = proc_bsdinfo()
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) > 0 else { return nil }
+        let ppid = pid_t(info.pbi_ppid)
+        var code: SecCode?
+        guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: ppid] as CFDictionary, [], &code) == errSecSuccess,
+              let code else { return nil }
+        for (team, name) in browserTeams {
+            var req: SecRequirement?
+            let text = "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
+            guard SecRequirementCreateWithString(text as CFString, [], &req) == errSecSuccess, let req else { continue }
+            if SecCodeCheckValidity(code, [], req) == errSecSuccess { return name }
+        }
+        return nil
+    }
 
     /// True if the peer is exactly the pwsafe-agent binary shipped inside this app (same code
     /// directory hash), so its promise to inject rather than reveal can be trusted.
-    static func verifyBundledAgent(_ token: audit_token_t) -> Bool {
-        let path = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/pwsafe-agent")
+    static func verifyBundledAgent(_ token: audit_token_t) -> Bool { verifyBundledHelper(token, named: "pwsafe-agent") }
+
+    /// True if the peer is exactly the named helper shipped in Contents/MacOS (same cdhash).
+    static func verifyBundledHelper(_ token: audit_token_t, named name: String) -> Bool {
+        let path = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/\(name)")
         var staticCode: SecStaticCode?
         guard SecStaticCodeCreateWithPath(path as CFURL, [], &staticCode) == errSecSuccess, let staticCode,
               SecStaticCodeCheckValidity(staticCode, [], nil) == errSecSuccess else { return false }
@@ -310,64 +342,176 @@ nonisolated struct PeerInfo: Sendable {
 
 // MARK: - AutoFill through the same authorisation and log
 
+struct PendingCreate {
+    let site: String
+    let username: String
+    let session: DatabaseSession
+    var record: AuditRecord
+}
+
 extension AgentBridge {
-    /// AutoFill requests from the credential provider extension. Uses the AutoFill
-    /// database (all its entries), lists candidates without secrets, and releases one
-    /// entry's username + password only after the same per-request approval.
-    func handleAutoFill(_ req: AgentProtocol.Request, peer: PeerInfo) -> AgentProtocol.Response {
-        var rec = AuditRecord(event: req.op == .autofillList ? "autofill-list" : (req.op == .autofillSearch ? "autofill-search" : "autofill"), peer: peer, req: req)
-        rec.source = "autofill"
-        rec.refs = req.hosts
-        guard peer.isOurAutoFillExtension else {
-            rec.decision = "rejected"; rec.detail = "requester is not the signed Password Safe AutoFill extension"
+    static let pendingCreateMarker = "pending-create"
+
+    /// Handles a request and replies when done. Everything answers at once except
+    /// "new login", which opens the Add Entry window and answers when it closes.
+    func handle(_ req: AgentProtocol.Request, peer: PeerInfo, reply: @escaping @MainActor (AgentProtocol.Response) -> Void) {
+        let resp = handle(req, peer: peer)
+        guard resp.message == Self.pendingCreateMarker, let p = pendingCreate else { reply(resp); return }
+        pendingCreate = nil
+        runCreate(p, reply: reply)
+    }
+
+    /// "New login for <site>": opens the database's Add Entry window, filled in with the site,
+    /// username and a generated password. Saving it adds the entry and fills the page.
+    private func runCreate(_ p: PendingCreate, reply: @escaping @MainActor (AgentProtocol.Response) -> Void) {
+        var rec = p.record
+        let s = p.session
+        guard !AgentAuthorization.inProgress,
+              let wc = AppController.shared.windows.first(where: { $0.session === s }), let w = wc.window else {
+            reply(.init(status: .denied, message: "Password Safe is busy with another request.")); return
+        }
+        AgentAuthorization.inProgress = true
+        let previous = NSWorkspace.shared.frontmostApplication
+        let prefs = s.prefs
+        var e = Entry(title: p.site.hasPrefix("www.") ? String(p.site.dropFirst(4)) : p.site)
+        e.url = "https://" + p.site
+        e.username = !p.username.isEmpty ? p.username : (prefs.bool("UseDefaultUser") ? prefs.string("DefaultUsername") : "")
+        e.password = (try? PasswordGenerator.generate(prefs.defaultPolicy, databaseSymbols: prefs.string("DefaultSymbols"))) ?? ""
+        if prefs.bool("SavePasswordHistory") { e.passwordHistory = PasswordHistory(enabled: true, maxEntries: prefs.int("NumPWHistoryDefault")) }
+        NSApp.activate(ignoringOtherApps: true)
+        w.makeKeyAndOrderFront(nil)
+        EntryEditorPanel.present(on: w, session: s, entry: e, isNew: true) { saved in
+            AgentAuthorization.inProgress = false
+            if let previous, previous != NSRunningApplication.current, !previous.isTerminated {
+                NSApp.yieldActivation(to: previous)
+                previous.activate()
+            }
+            rec.database = s.displayName
+            guard let saved, !s.isLocked else {
+                rec.decision = "denied"; AgentAudit.shared.record(rec)
+                reply(.init(status: .denied, message: "The user cancelled.")); return
+            }
+            s.perform(L("Add Entry"), touched: [saved.uuid]) { $0.update(saved) }
+            wc.reveal(saved.uuid)
+            rec.decision = "created"
+            rec.entries = [saved.group.isEmpty ? saved.title : saved.group + "." + saved.title]
             AgentAudit.shared.record(rec)
-            return .init(status: .denied, message: "AutoFill requests are only accepted from the Password Safe AutoFill extension.")
+            reply(.init(status: .ok, values: ["username": saved.username, "password": s.db.resolvedPassword(saved)]))
         }
-        guard autoFillEnabled, let path = AutoFillManager.shared.databasePath,
-              let s = AppController.shared.windows.map(\.session).first(where: { $0.url?.path == path }) else {
-            return .init(status: .locked, message: "not open")   // extension falls back to its own unlock
+    }
+
+    /// Browser extension (Chrome/Edge) opt-in; off by default.
+    static var browserExtensionEnabled: Bool {
+        get { AppPrefs.shared.boolDefault("BrowserExtensionEnabled", false) }
+        set { AppPrefs.shared.set("BrowserExtensionEnabled", newValue); AgentBridge.shared.startIfEnabled() }
+    }
+
+    /// Open, unlocked databases to serve AutoFill from: the AutoFill database first.
+    private func autoFillSessions() -> [DatabaseSession] {
+        let open = AppController.shared.windows.map(\.session).filter { !$0.isLocked }
+        let preferred = AutoFillManager.shared.databasePath
+        return open.filter { $0.url?.path == preferred } + open.filter { $0.url?.path != preferred }
+    }
+
+    private static func key(_ s: DatabaseSession) -> String { s.url?.path ?? s.displayName }
+
+    /// AutoFill requests from the Safari credential provider extension or the Chrome/Edge
+    /// extension's native host. Lists candidates without secrets (from every open, unlocked
+    /// database), releases one entry's username + password only after the same per-request
+    /// approval, and creates new logins only when the user confirms them.
+    func handleAutoFill(_ req: AgentProtocol.Request, peer: PeerInfo) -> AgentProtocol.Response {
+        let event: String = switch req.op {
+        case .autofillList: "autofill-list"
+        case .autofillSearch: "autofill-search"
+        case .autofillCreate: "autofill-create"
+        default: "autofill"
         }
-        guard !s.isLocked else { return .init(status: .locked, message: "locked") }
-        rec.database = s.displayName
+        var rec = AuditRecord(event: event, peer: peer, req: req)
+        rec.source = peer.isBrowserHost ? "browser" : "autofill"
+        rec.refs = req.hosts
+        if peer.isBrowserHost { rec.client = "\(peer.browserName ?? "Browser") extension" }
+        guard peer.isOurAutoFillExtension || peer.isBrowserHost else {
+            rec.decision = "rejected"; rec.detail = "requester is not a signed Password Safe AutoFill component"
+            AgentAudit.shared.record(rec)
+            return .init(status: .denied, message: "AutoFill requests are only accepted from Password Safe's own AutoFill extensions.")
+        }
+        if peer.isBrowserHost && !Self.browserExtensionEnabled {
+            rec.decision = "rejected"; rec.detail = "browser extension is turned off"
+            AgentAudit.shared.record(rec)
+            return .init(status: .denied, message: "The browser extension is turned off in Password Safe (Manage › Browser Extension…).")
+        }
+        // Safari: only when AutoFill is set up (otherwise the extension unlocks its own copy).
+        if peer.isOurAutoFillExtension && !autoFillEnabled { return .init(status: .locked, message: "not set up") }
+        let sessions = autoFillSessions()
+        guard !sessions.isEmpty else {
+            return .init(status: .locked, message: "Open and unlock a database in Password Safe.")
+        }
         let hosts = req.hosts ?? []
-        func info(_ e: Entry) -> AgentProtocol.ServiceInfo {
-            let r = s.db.base(of: e).flatMap { b -> Entry? in if case .shortcut = e.kind { b } else { nil } } ?? e
-            return .init(id: e.uuid.uuidString, name: e.title, group: e.group, url: r.url, username: r.username, fields: ["username", "password"])
+        let siteLabel = hosts.joined(separator: ", ")
+            + (peer.isBrowserHost ? " " + String(format: L("(as reported by %@)"), peer.browserName ?? "the browser") : "")
+
+        func resolved(_ s: DatabaseSession, _ e: Entry) -> Entry {
+            s.db.base(of: e).flatMap { b -> Entry? in if case .shortcut = e.kind { b } else { nil } } ?? e
         }
+        func info(_ s: DatabaseSession, _ e: Entry) -> AgentProtocol.ServiceInfo {
+            let r = resolved(s, e)
+            var i = AgentProtocol.ServiceInfo(id: e.uuid.uuidString, name: e.title, group: e.group, url: r.url,
+                                              username: r.username, fields: ["username", "password"])
+            i.database = Self.key(s)
+            return i
+        }
+
         switch req.op {
         case .autofillSearch:
-            // The user typed a search in the AutoFill panel: names, usernames and sites
-            // only (never secrets), capped, and every search is logged.
+            // The user typed a search: names, usernames and sites only (never secrets),
+            // capped, and every search is logged.
             let q = (req.query ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard q.count >= 2 else { return .init(status: .ok, services: []) }
-            let hits = s.db.entries.filter { e in
-                let r = info(e)
-                return [r.name, r.group, r.username, r.url].contains { $0.lowercased().contains(q) }
+            var hits: [AgentProtocol.ServiceInfo] = []
+            for s in sessions {
+                hits += s.db.entries.map { info(s, $0) }
+                    .filter { [$0.name, $0.group, $0.username, $0.url].contains { $0.lowercased().contains(q) } }
+                    .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             }
-            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-            .prefix(25)
+            hits = Array(hits.prefix(25))
             rec.decision = "listed"; rec.detail = "search “\(q)”: \(hits.count) entries"
+            rec.database = sessions.map(\.displayName).joined(separator: ", ")
             AgentAudit.shared.record(rec)
-            return .init(status: .ok, services: hits.map(info))
+            return .init(status: .ok, services: hits)
+
         case .autofillList:
             // Only entries matching the requesting site; never the whole database.
-            let pool = AutoFillShared.matches(s.db, serviceHosts: hosts)
-            rec.decision = "listed"; rec.detail = "\(pool.count) matching entries"
+            var list: [AgentProtocol.ServiceInfo] = []
+            for s in sessions { list += AutoFillShared.matches(s.db, serviceHosts: hosts).map { info(s, $0) } }
+            rec.decision = "listed"; rec.detail = "\(list.count) matching entries"
+            rec.database = sessions.map(\.displayName).joined(separator: ", ")
             AgentAudit.shared.record(rec)
-            return .init(status: .ok, services: pool.map(info))
-        default:
-            guard let id = req.entryID.flatMap(UUID.init(uuidString:)), let e = s.entry(id) else {
-                return .init(status: .notFound, message: "No such entry.")
+            return .init(status: .ok, services: list)
+
+        case .autofillCreate:
+            guard let site = hosts.first, !site.isEmpty else { return .init(status: .error, message: "No website to create a login for.") }
+            let writable = sessions.filter { !$0.isReadOnly }
+            guard let target = writable.first else {
+                rec.decision = "failed"; rec.detail = "no writable database open"; AgentAudit.shared.record(rec)
+                return .init(status: .locked, message: "Open a database that isn't read-only in Password Safe.")
             }
+            // Answered asynchronously: the Add Entry window stays open while the user edits.
+            pendingCreate = PendingCreate(site: site, username: req.username ?? "", session: target, record: rec)
+            return .init(status: .ok, message: Self.pendingCreateMarker)
+
+        default:
+            guard let id = req.entryID.flatMap(UUID.init(uuidString:)) else { return .init(status: .notFound, message: "No such entry.") }
+            let candidates = sessions.filter { s in s.entry(id) != nil && (req.database == nil || Self.key(s) == req.database) }
+            guard let s = candidates.first, let e = s.entry(id) else { return .init(status: .notFound, message: "No such entry.") }
+            rec.database = s.displayName
             let title = e.group.isEmpty ? e.title : e.group + "." + e.title
             let generation = s.lockGeneration
             // A login saved for another site may be filled (found by searching), but the
             // approval says so plainly and the log records it.
             let matchesSite = AutoFillShared.matches(s.db, serviceHosts: hosts).contains(where: { $0.uuid == e.uuid })
             if !matchesSite { rec.detail = "entry doesn't match the requesting site" }
-            let savedFor = AutoFillShared.host(info(e).url) ?? L("no website")
-            let site = hosts.joined(separator: ", ")
-                + (matchesSite ? "" : "  ⚠︎ " + String(format: L("this login is saved for %@"), savedFor))
+            let savedFor = AutoFillShared.host(resolved(s, e).url) ?? L("no website")
+            let site = siteLabel + (matchesSite ? "" : "  ⚠︎ " + String(format: L("this login is saved for %@"), savedFor))
             guard let decision = AgentAuthorization.ask(request: req, mode: .autofill, peer: peer,
                                                         items: [(site, "username and password", e)], session: s) else {
                 rec.decision = "denied"; rec.entries = [title]; AgentAudit.shared.record(rec)
@@ -377,7 +521,7 @@ extension AgentBridge {
                 rec.decision = "locked"; rec.entries = [title]; AgentAudit.shared.record(rec)
                 return .init(status: .locked, message: "locked")
             }
-            let r = s.db.base(of: e).flatMap { b -> Entry? in if case .shortcut = e.kind { b } else { nil } } ?? e
+            let r = resolved(s, e)
             s.noteAccess(e.uuid)
             rec.decision = "approved"; rec.method = decision.method; rec.entries = [title]
             AgentAudit.shared.record(rec)
@@ -471,15 +615,24 @@ nonisolated final class AgentConnectionHandler: @unchecked Sendable {
         var peer = PeerInfo(pid: pid)
         peer.isOurAutoFillExtension = haveToken && PeerInfo.verifyAutoFillExtension(token)
         peer.isBundledAgentHelper = haveToken && PeerInfo.verifyBundledAgent(token)
+        if haveToken && PeerInfo.verifyBundledHelper(token, named: "pwsafe-browser-host"),
+           let browser = PeerInfo.verifiedBrowserParent(of: pid) {
+            peer.isBrowserHost = true; peer.browserName = browser
+        }
         let sem = DispatchSemaphore(value: 0)
         final class Box: @unchecked Sendable { var data = Data() }
         let box = Box()
         DispatchQueue.main.async { @Sendable in
             MainActor.assumeIsolated {
-                let resp = req.map { AgentBridge.shared.handle($0, peer: peer) } ?? .init(status: .error, message: "bad request")
-                box.data = (try? AgentProtocol.encode(resp)) ?? Data()
+                guard let req else {
+                    box.data = (try? AgentProtocol.encode(AgentProtocol.Response(status: .error, message: "bad request"))) ?? Data()
+                    sem.signal(); return
+                }
+                AgentBridge.shared.handle(req, peer: peer) { resp in
+                    box.data = (try? AgentProtocol.encode(resp)) ?? Data()
+                    sem.signal()
+                }
             }
-            sem.signal()
         }
         sem.wait()
         _ = box.data.withUnsafeBytes { write(c, $0.baseAddress, $0.count) }

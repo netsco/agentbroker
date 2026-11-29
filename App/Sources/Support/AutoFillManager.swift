@@ -5,7 +5,7 @@ import PasswordSafeCore
 
 /// App side of AutoFill: keeps the encrypted mirror in the app-group container
 /// current, and publishes credential *identities* (site + username, never
-/// passwords) to the system so Safari/Chrome can offer them.
+/// passwords) to the system so Safari and apps can offer them.
 @MainActor
 final class AutoFillManager {
     static let shared = AutoFillManager()
@@ -61,7 +61,7 @@ final class AutoFillManager {
         }
         let a = NSAlert()
         a.messageText = L("Use this database for AutoFill?")
-        a.informativeText = L("Safari, Chrome and other apps will be able to offer logins from this database. An encrypted copy is kept for the AutoFill extension; usernames and websites (not passwords) are shared with macOS so it can suggest them. Then turn on Password Safe in System Settings › General › AutoFill & Passwords.")
+        a.informativeText = L("Safari and other apps will be able to offer logins from this database. An encrypted copy is kept for the AutoFill extension; usernames and websites (not passwords) are shared with macOS so it can suggest them. Then turn on Password Safe in System Settings › General › AutoFill & Passwords.")
         a.addButton(withTitle: L("Use for AutoFill"))
         a.addButton(withTitle: L("Turn Off AutoFill"))
         a.addButton(withTitle: L("Cancel"))

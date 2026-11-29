@@ -49,7 +49,7 @@ totp, url, email, notes, `field=<custom field name>`.
 - Nothing is served while the database is locked.
 
 ## Access log
-Shared by AI-agent requests and browser/app AutoFill (Source column), separate from
+Shared by AI-agent requests, Safari/app AutoFill and the Chrome/Edge/Brave extension (Source column), separate from
 everything else, never containing secret values:
 - `access-audit.jsonl` in the app-group container (signed builds) or
   `~/Library/Application Support/Password Safe/agent-audit.jsonl` (0600), viewable,
