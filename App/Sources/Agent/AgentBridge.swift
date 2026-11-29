@@ -65,6 +65,12 @@ final class AgentBridge {
         let bridge = AgentConnectionHandler(queue: ioQueue)
         src.setEventHandler { @Sendable in
             let c = accept(fd, nil, nil)
+            if c >= 0 {
+                // A client that gives up (cancelled, timed out) must not kill the app with
+                // SIGPIPE when the answer is written.
+                var on: Int32 = 1
+                setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+            }
             if c >= 0 { bridge.handle(c) }
         }
         src.resume()
@@ -244,6 +250,7 @@ nonisolated struct PeerInfo: Sendable {
         "EQHXZ8M8AV": "Chrome",   // Google
         "UBF8T346G9": "Edge",     // Microsoft
         "KL8N8XSYF4": "Brave",    // Brave Software
+        "43AQ936H96": "Firefox",  // Mozilla
     ]
 
     /// The browser that started `pid`, if its parent is validly signed by a known browser team.

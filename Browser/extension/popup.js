@@ -1,26 +1,56 @@
 // Toolbar popup: logins for the current site, search across open databases, and
-// "New login". Fills go to the active tab after approval in the Password Safe app.
+// "New Login". Fills go to the active tab after approval in the Password Safe app.
 const $ = (id) => document.getElementById(id);
-const send = (msg) => new Promise((resolve) => chrome.runtime.sendMessage({ ...msg, fromPopup: true },
-  (r) => resolve(r || { status: "error", message: "No answer from the extension." })));
+const api = globalThis.browser ?? chrome;
+const none = { status: "error", message: "The Password Safe extension didn't answer." };
+const send = (msg) => new Promise((resolve) => {
+  if (globalThis.browser) api.runtime.sendMessage({ ...msg, fromPopup: true }).then((r) => resolve(r || none), () => resolve(none));
+  else api.runtime.sendMessage({ ...msg, fromPopup: true }, (r) => resolve(r || none));
+});
 
-function status(text, isError) { const s = $("status"); s.textContent = text || ""; s.className = "note" + (isError ? " err" : ""); }
+function explain(r, fallback) {
+  if (r.status === "locked") return r.message && !/^locked$|^not open$/.test(r.message) ? r.message : "Unlock a database in Password Safe.";
+  if (r.status === "denied") return /cancel|denied/i.test(r.message || "") ? "Not approved." : (r.message || "Not approved.");
+  if (r.status === "notFound") return "That entry no longer exists.";
+  return r.message || fallback;
+}
+
+function message(text, kind) {
+  const m = $("msg");
+  if (!text) { m.hidden = true; return; }
+  m.hidden = false; m.className = "msg" + (kind === "err" ? " err" : ""); m.replaceChildren();
+  if (kind === "busy") { const s = document.createElement("span"); s.className = "spin"; m.append(s); }
+  const t = document.createElement("span"); t.textContent = text; m.append(t);
+}
+
+function keyIcon() {
+  const span = document.createElement("span"); span.className = "key";
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("width", "14"); svg.setAttribute("height", "14");
+  const p = document.createElementNS(ns, "path"); p.setAttribute("fill", "currentColor");
+  p.setAttribute("d", "M7.5 14a4.5 4.5 0 1 1 4.24-6H22v4h-2v3h-3v-3h-5.26A4.5 4.5 0 0 1 7.5 14zm0-3a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z");
+  svg.append(p); span.append(svg); return span;
+}
 
 function render(services, empty) {
   const list = $("list"); list.replaceChildren();
-  if (!services.length) { status(empty); return; }
-  status("");
+  if (!services.length) {
+    const e = document.createElement("div"); e.className = "empty"; e.textContent = empty; list.append(e); return;
+  }
   for (const s of services) {
     const b = document.createElement("button"); b.className = "row";
-    const t = document.createElement("div"); t.textContent = s.group ? `${s.group} › ${s.name}` : s.name;
+    const txt = document.createElement("div"); txt.className = "txt";
+    const t = document.createElement("div"); t.className = "name"; t.textContent = s.group ? `${s.group} › ${s.name}` : s.name;
     const sub = document.createElement("div"); sub.className = "sub";
     let host = ""; try { host = s.url ? new URL(/^[a-z]+:/i.test(s.url) ? s.url : "https://" + s.url).hostname : ""; } catch {}
-    sub.textContent = [s.username, host, s.database ? s.database.split("/").pop() : ""].filter(Boolean).join(" · ");
-    b.append(t, sub);
+    sub.textContent = [s.username, host, s.database ? s.database.split("/").pop().replace(/\.psafe3$/i, "") : ""].filter(Boolean).join(" · ");
+    txt.append(t, sub);
+    b.append(keyIcon(), txt);
     b.addEventListener("click", async () => {
-      status("Approve the request in Password Safe…");
+      message("Approve the request in Password Safe…", "busy");
       const r = await send({ type: "fill", entryID: s.id, database: s.database });
-      if (r.status === "ok") window.close(); else status(r.message || "Not filled.", true);
+      if (r.status === "ok") window.close(); else message(explain(r, "Not filled."), "err");
     });
     list.append(b);
   }
@@ -35,27 +65,30 @@ $("q").addEventListener("input", () => {
     if (q.length < 2) { load(); return; }
     const r = await send({ type: "search", query: q });
     if (mine !== seq) return;
-    if (r.status !== "ok") { render([], ""); status(r.message, true); return; }
+    if (r.status !== "ok") { render([], ""); message(explain(r, "Search failed."), "err"); return; }
+    message("");
     render(r.services || [], "No matching entries.");
   }, 250);
 });
 
 async function load() {
   const r = await send({ type: "list" });
-  if (r.status !== "ok") { render([], ""); status(r.message || "Password Safe isn't available.", true); return; }
-  render(r.services || [], "No saved login for this site. Search to use another entry.");
+  if (r.status !== "ok") { render([], ""); message(explain(r, "Password Safe isn't available."), "err"); return; }
+  message("");
+  render(r.services || [], "No saved login for this site. Search above to use another entry.");
 }
 
 (async () => {
   const site = await send({ type: "site" });
-  if (site.status !== "ok") { status(site.message, true); $("q").disabled = true; return; }
+  if (site.status !== "ok") { message(explain(site, "This page can't be filled."), "err"); $("q").disabled = true; return; }
   const host = new URL(site.origin).hostname;
   $("site").textContent = host;
-  const n = $("new"); n.hidden = false; n.textContent = `New login for ${host}…`;
+  $("newLabel").textContent = `New Login for ${host}…`;
+  const n = $("new"); n.hidden = false;
   n.addEventListener("click", async () => {
-    status("Confirm the new login in Password Safe…");
+    message("Finish the new entry in Password Safe…", "busy");
     const r = await send({ type: "create", username: "" });
-    if (r.status === "ok") window.close(); else status(r.message || "Not created.", true);
+    if (r.status === "ok") window.close(); else message(explain(r, "Not created."), "err");
   });
   $("q").focus();
   load();

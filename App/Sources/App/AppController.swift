@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillFinishLaunching(_ n: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false   // no "Show Tab Bar" items
+        signal(SIGPIPE, SIG_IGN)   // a closed socket or pipe is an error to handle, not a reason to exit
         if let u = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"), let icon = NSImage(contentsOf: u) {
             NSApp.applicationIconImage = icon   // alerts use it even before LaunchServices catches up
         }   // alerts use it even before LaunchServices catches up

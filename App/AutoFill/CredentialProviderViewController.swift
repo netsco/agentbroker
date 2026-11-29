@@ -133,7 +133,8 @@ final class PickerModel: ObservableObject {
         pendingName = hosts.first ?? ""
         let req = AgentProtocol.Request(op: .autofillCreate, mode: .autofill, client: "AutoFill", hosts: hosts)
         DispatchQueue.global().async {
-            let r = BridgeClient.send(req)
+            // The Add Entry window may stay open a while; wait up to 15 minutes.
+            let r = BridgeClient.send(req, timeout: 900)
             DispatchQueue.main.async {
                 self.waiting = false
                 if let r, r.status == .ok, let u = r.values?["username"], let p = r.values?["password"] {

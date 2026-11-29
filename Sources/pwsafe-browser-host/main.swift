@@ -10,13 +10,19 @@ import Darwin
 import Foundation
 import PasswordSafeCore
 
-/// The extension allowed to use this host (fixed by the "key" in its manifest).
+/// The extensions allowed to use this host: Chromium (ID fixed by the "key" in its manifest)
+/// and Firefox (its gecko ID).
 let allowedOrigins: Set<String> = ["chrome-extension://emfggpamhdjhopcbmjgpcfgmlgglakao/"]
+let allowedFirefoxIDs: Set<String> = ["pwsafe-mac@pwsafe.org"]
 
 func eprint(_ s: String) { FileHandle.standardError.write(Data(("pwsafe-browser-host: " + s + "\n").utf8)) }
 
-// Chrome and Edge pass the calling extension's origin as the first argument.
-guard CommandLine.arguments.count > 1, allowedOrigins.contains(CommandLine.arguments[1]) else {
+// Chrome and Edge pass the calling extension's origin as the first argument; Firefox passes
+// the host manifest's path and then the extension's ID.
+let args = CommandLine.arguments
+let calledByOurExtension = (args.count > 1 && allowedOrigins.contains(args[1]))
+    || (args.count > 2 && allowedFirefoxIDs.contains(args[2]))
+guard calledByOurExtension else {
     eprint("refusing: not started by the Password Safe browser extension")
     exit(1)
 }

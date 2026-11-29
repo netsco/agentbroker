@@ -170,19 +170,24 @@ How it works:
   the extension unlocks that copy itself (master password, or Touch ID / login password if
   enabled) and logs the fill.
 
-### Chrome, Edge and Brave: browser extension
+### Chrome, Edge, Brave and Firefox: browser extension
 
-1. Manage › **Browser Extension…** → *Turn On*. This registers Password Safe's native
-   messaging host with each installed browser and shows the extension folder.
-2. In the browser: Extensions → **Developer mode** → **Load unpacked** → pick that folder.
-   The extension ID is `emfggpamhdjhopcbmjgpcfgmlgglakao`.
+Manage › **Browser Extension…** turns it on and walks through installing it in each
+browser, with buttons to copy the extensions-page address and the folder path:
+
+- **Chrome, Edge, Brave:** Extensions page → **Developer mode** → **Load unpacked** → the
+  "Browser Extension" folder. The extension ID is `emfggpamhdjhopcbmjgpcfgmlgglakao`.
+- **Firefox:** `about:debugging` → This Firefox → **Load Temporary Add-on…** → `manifest.json`
+  in the "Browser Extension (Firefox)" folder. Temporary add-ons are removed when Firefox
+  quits; to keep it, use Developer Edition/Nightly with `xpinstall.signatures.required` off,
+  or have it signed by Mozilla.
 
 Click into a login field and use the Password Safe button in it, or the toolbar button
 (search all entries, *New login for this site…*). Security:
 - Off until you turn it on; Manage › Browser Extension… turns it off again.
 - The app accepts requests only from its own `pwsafe-browser-host` (checked by code hash)
-  **started by a signed Chrome, Edge or Brave** (checked by code signature), and the host
-  only answers the Password Safe extension ID.
+  **started by a signed Chrome, Edge, Brave or Firefox** (checked by code signature), and the
+  host only answers the Password Safe extension IDs.
 - The site comes from the browser's record of the tab, not from the page, and the approval
   shows it as reported by the browser. Filled values go only to the frame that asked,
   which re-checks its origin first.

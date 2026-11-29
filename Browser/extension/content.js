@@ -4,44 +4,78 @@
 // for this site. It never sees a password until the user has approved the fill in the
 // Password Safe app; the background worker then sends the values to this frame only.
 (() => {
+  const api = globalThis.browser ?? chrome;   // Firefox: browser.* (promises)
   if (window.__pwsafeLoaded) return;
   window.__pwsafeLoaded = true;
 
-  const ICON = chrome.runtime.getURL("icons/icon-32.png");
+  const ICON = api.runtime.getURL("icons/icon-32.png");
   let lastField = null;      // the login field the user last focused
   let ui = null;             // { host, root, button, panel }
 
   // ---------- field detection ----------
+  // Handles the usual cases plus: fields inside web components (open shadow roots), login
+  // forms without a <form>, masked "text" password fields, autocomplete hints, and
+  // two-step logins (username first, password on the next screen).
+
+  const TEXTLIKE = new Set(["text", "email", "tel", "", "search", "url"]);
+  const hint = (el) => [el.name, el.id, el.autocomplete, el.placeholder, el.getAttribute("aria-label"),
+                        el.getAttribute("data-testid"), el.className].join(" ").toLowerCase();
 
   const visible = (el) => {
     if (!el || !el.isConnected || el.disabled || el.readOnly) return false;
     const r = el.getBoundingClientRect();
     const cs = getComputedStyle(el);
-    return r.width > 30 && r.height > 10 && cs.visibility !== "hidden" && cs.display !== "none";
+    return r.width > 30 && r.height > 10 && cs.visibility !== "hidden" && cs.display !== "none" && cs.opacity !== "0";
   };
-  const isPassword = (el) => el instanceof HTMLInputElement && el.type === "password";
-  const isUserLike = (el) => el instanceof HTMLInputElement && ["text", "email", "tel", ""].includes(el.type) &&
-    /user|login|email|mail|account|name|id/i.test([el.name, el.id, el.autocomplete, el.placeholder, el.getAttribute("aria-label")].join(" "));
 
-  function scopeOf(el) { return el.form || el.closest("form") || document; }
-  function passwordsIn(scope) { return [...scope.querySelectorAll("input[type=password]")].filter(visible); }
-  function usernameFor(pw) {
-    const scope = scopeOf(pw);
-    const inputs = [...scope.querySelectorAll("input")].filter(visible);
-    const i = inputs.indexOf(pw);
-    for (let j = i - 1; j >= 0; j--) {
-      const el = inputs[j];
-      if (["text", "email", "tel", ""].includes(el.type)) return el;
+  /** querySelectorAll that also looks inside open shadow roots. */
+  function deepAll(root, selector, out = []) {
+    out.push(...root.querySelectorAll(selector));
+    for (const host of root.querySelectorAll("*")) if (host.shadowRoot) deepAll(host.shadowRoot, selector, out);
+    return out;
+  }
+
+  const isInput = (el) => el instanceof HTMLInputElement;
+  function isPassword(el) {
+    if (!isInput(el)) return false;
+    if (el.type === "password") return true;
+    // Some sites mask a text field themselves.
+    if (!TEXTLIKE.has(el.type)) return false;
+    const h = hint(el);
+    return /current-password|new-password/.test(el.autocomplete) ||
+      (/passw|passwd|pwd|kennwort|mot.de.passe|contrase/.test(h) && !/user|email|login.?id|forgot|reset/.test(h));
+  }
+  function isUserLike(el) {
+    if (!isInput(el) || !TEXTLIKE.has(el.type) || isPassword(el)) return false;
+    if (/\busername\b|\bemail\b/.test(el.autocomplete)) return true;
+    return el.type === "email" || /user|login|e-?mail|account|identifier|signin|member/.test(hint(el));
+  }
+
+  /** The form, or failing that the nearest container holding the login fields. */
+  function scopeOf(el) {
+    if (el.form) return el.form;
+    const f = el.closest("form");
+    if (f) return f;
+    for (let n = el.parentElement, i = 0; n && i < 8; n = n.parentElement, i++) {
+      if (deepAll(n, "input").filter((x) => x !== el && visible(x) && (isPassword(x) || isUserLike(x))).length) return n;
     }
-    return inputs.find(isUserLike) || null;
+    return el.getRootNode() || document;
+  }
+  function passwordsIn(scope) { return deepAll(scope, "input").filter((x) => visible(x) && isPassword(x)); }
+  function usernameFor(pw) {
+    const inputs = deepAll(scopeOf(pw), "input").filter(visible);
+    const byHint = inputs.find(isUserLike);
+    if (byHint) return byHint;
+    const i = inputs.indexOf(pw);
+    for (let j = i - 1; j >= 0; j--) if (TEXTLIKE.has(inputs[j].type) && !isPassword(inputs[j])) return inputs[j];
+    return null;
   }
   function isLoginField(el) {
-    if (!(el instanceof HTMLInputElement) || !visible(el)) return false;
+    if (!isInput(el) || !visible(el)) return false;
     if (isPassword(el)) return true;
-    if (!["text", "email", "tel", ""].includes(el.type)) return false;
-    // A username field: in a scope with a password field, or clearly named as one
-    // (two-step logins show the password later).
-    return passwordsIn(scopeOf(el)).length > 0 || /user|login|email/i.test([el.name, el.id, el.autocomplete].join(" "));
+    if (!TEXTLIKE.has(el.type) || el.type === "search") return false;
+    // A username field: next to a password field, or clearly named as one (two-step logins).
+    return isUserLike(el) || passwordsIn(scopeOf(el)).length > 0;
   }
 
   // ---------- filling ----------
@@ -49,25 +83,28 @@
   function setValue(el, value) {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
     el.focus();
+    el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, composed: true, key: "Unidentified" }));
     setter.call(el, value);
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    el.dispatchEvent(new Event("change", { bubbles: true }));
+    // composed: reaches listeners outside a web component's shadow root.
+    el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertReplacementText", data: value }));
+    el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, composed: true, key: "Unidentified" }));
+    el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
   }
 
   function fill(username, password) {
     let anchor = lastField && lastField.isConnected ? lastField : null;
-    if (!anchor) anchor = passwordsIn(document)[0] || [...document.querySelectorAll("input")].find(isLoginField);
+    if (!anchor) anchor = passwordsIn(document)[0] || deepAll(document, "input").find(isLoginField);
     if (!anchor) return;
     const scope = scopeOf(anchor);
     const pws = passwordsIn(scope);
-    const pw = isPassword(anchor) ? anchor : pws[0];
     const user = isPassword(anchor) ? usernameFor(anchor) : anchor;
     if (user && username) setValue(user, username);
-    // New-account forms often have "password" and "confirm password": fill both.
-    if (password) for (const p of (pws.length ? pws : (pw ? [pw] : []))) setValue(p, password);
+    // Sign-up forms often have "password" and "confirm password": fill both.
+    if (password) for (const p of (pws.length ? pws : (isPassword(anchor) ? [anchor] : []))) setValue(p, password);
+    if (pws.length) pws[pws.length - 1].focus(); else if (user) user.focus();
   }
 
-  chrome.runtime.onMessage.addListener((msg) => {
+  api.runtime.onMessage.addListener((msg) => {
     if (!msg || msg.type !== "pwsafe-fill") return;
     if (msg.origin !== location.origin) return;     // only fill the page the user approved
     closePanel();
@@ -76,50 +113,76 @@
 
   // ---------- in-page button and dropdown (closed shadow root) ----------
 
+  const STYLE = `
+    :host { all: initial; }
+    .btn { position: absolute; width: 20px; height: 20px; border: 0; padding: 0; margin: 0; cursor: pointer;
+           background: url("${ICON}") center / 18px no-repeat; border-radius: 5px; opacity: .85; }
+    .btn:hover { opacity: 1; background-color: rgba(0,0,0,.06); }
+    .panel { position: absolute; width: 310px; box-sizing: border-box; overflow: hidden;
+             font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #1d1d1f;
+             background: rgba(255,255,255,.98); border: 1px solid rgba(0,0,0,.1); border-radius: 12px;
+             box-shadow: 0 10px 30px rgba(0,0,0,.18), 0 1px 3px rgba(0,0,0,.08);
+             -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+    .head { display: flex; align-items: center; gap: 9px; padding: 10px 12px 8px; }
+    .head img { width: 22px; height: 22px; }
+    .head .t { font-weight: 600; }
+    .head .s { color: #86868b; font-size: 11px; }
+    .list { max-height: 260px; overflow: auto; padding: 0 6px 6px; }
+    .row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 0;
+           background: none; color: inherit; font: inherit; padding: 6px; border-radius: 8px; cursor: pointer; }
+    .row:hover, .row:focus-visible { background: rgba(0,0,0,.06); outline: none; }
+    .key { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+           background: linear-gradient(#e0434f, #b3112b); color: #fff; font-size: 13px; }
+    .txt { min-width: 0; }
+    .name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sub { color: #86868b; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .msg { display: flex; align-items: center; gap: 8px; margin: 2px 12px 10px; padding: 8px 10px;
+           border-radius: 8px; background: rgba(0,0,0,.04); color: #515154; font-size: 12px; }
+    .msg.err { background: rgba(215,38,61,.09); color: #b3112b; }
+    .empty { text-align: center; color: #86868b; padding: 10px 12px 14px; font-size: 12px; }
+    .foot { border-top: 1px solid rgba(0,0,0,.08); padding: 6px; }
+    .new { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: none; cursor: pointer;
+           color: #b3112b; font: inherit; font-weight: 500; padding: 7px 8px; border-radius: 8px; text-align: left; }
+    .new:hover { background: rgba(179,17,43,.07); }
+    .plus { width: 18px; height: 18px; border-radius: 50%; background: #b3112b; color: #fff; display: grid;
+            place-items: center; font-size: 14px; line-height: 1; }
+    .hint { color: #86868b; font-size: 11px; padding: 2px 8px 4px; }
+    .spin { flex: none; width: 12px; height: 12px; border-radius: 50%; border: 2px solid rgba(0,0,0,.15);
+            border-top-color: #b3112b; animation: s .8s linear infinite; }
+    @keyframes s { to { transform: rotate(360deg); } }
+    @media (prefers-color-scheme: dark) {
+      .panel { background: rgba(40,40,42,.98); color: #f5f5f7; border-color: rgba(255,255,255,.12); }
+      .row:hover, .row:focus-visible { background: rgba(255,255,255,.08); }
+      .msg { background: rgba(255,255,255,.06); color: #c7c7cc; }
+      .msg.err { background: rgba(255,69,58,.15); color: #ff6961; }
+      .foot { border-color: rgba(255,255,255,.1); }
+      .new { color: #ff6961; } .new:hover { background: rgba(255,105,97,.1); } .plus { background: #ff453a; }
+      .spin { border-color: rgba(255,255,255,.2); border-top-color: #ff6961; }
+    }`;
+
   function ensureUI() {
     if (ui && ui.host.isConnected) return ui;
     const host = document.createElement("pwsafe-ui");
     host.style.cssText = "all: initial; position: absolute; top: 0; left: 0; z-index: 2147483647;";
     const root = host.attachShadow({ mode: "closed" });
-    root.innerHTML = `
-      <style>
-        :host { all: initial; }
-        .btn { position: absolute; width: 20px; height: 20px; border: 0; padding: 0; margin: 0; cursor: pointer;
-               background: url("${ICON}") center / 18px no-repeat; border-radius: 5px; opacity: .85; }
-        .btn:hover { opacity: 1; background-color: rgba(0,0,0,.06); }
-        .panel { position: absolute; width: 300px; max-height: 340px; overflow: auto; box-sizing: border-box;
-                 font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #1d1d1f;
-                 background: #fff; border: 1px solid rgba(0,0,0,.12); border-radius: 10px;
-                 box-shadow: 0 8px 28px rgba(0,0,0,.18); padding: 6px; }
-        @media (prefers-color-scheme: dark) {
-          .panel { background: #2c2c2e; color: #f5f5f7; border-color: rgba(255,255,255,.14); }
-          .row:hover, .new:hover { background: rgba(255,255,255,.08); }
-          .sub, .note { color: #a1a1a6; }
-        }
-        .head { display: flex; align-items: center; gap: 8px; padding: 6px 8px 8px; font-weight: 600; }
-        .head img { width: 18px; height: 18px; }
-        .row, .new { display: block; width: 100%; text-align: left; border: 0; background: none; color: inherit;
-                     font: inherit; padding: 7px 8px; border-radius: 6px; cursor: pointer; }
-        .row:hover, .new:hover { background: rgba(0,0,0,.06); }
-        .sub { color: #6e6e73; font-size: 11px; margin-top: 1px; }
-        .note { color: #6e6e73; font-size: 12px; padding: 6px 8px; }
-        .err { color: #c0392b; }
-        hr { border: 0; border-top: 1px solid rgba(127,127,127,.25); margin: 4px 0; }
-      </style>
-      <button class="btn" title="Password Safe" hidden></button>
-      <div class="panel" hidden></div>`;
+    const style = document.createElement("style"); style.textContent = STYLE;
+    const button = el("button", "btn"); button.title = "Password Safe"; button.hidden = true;
+    const panel = el("div", "panel"); panel.hidden = true;
+    root.append(style, button, panel);
     document.documentElement.appendChild(host);
-    ui = { host, root, button: root.querySelector(".btn"), panel: root.querySelector(".panel") };
-    ui.button.addEventListener("mousedown", (e) => e.preventDefault());   // keep focus in the field
-    ui.button.addEventListener("click", (e) => { if (e.isTrusted) togglePanel(); });
+    ui = { host, root, button, panel };
+    button.addEventListener("mousedown", (e) => e.preventDefault());   // keep focus in the field
+    button.addEventListener("click", (e) => { if (e.isTrusted) togglePanel(); });
     return ui;
   }
 
   function place(el, node, below) {
     const r = el.getBoundingClientRect();
     const x = r.left + window.scrollX, y = r.top + window.scrollY;
-    if (below) { node.style.left = `${x}px`; node.style.top = `${y + r.height + 4}px`; }
-    else { node.style.left = `${x + r.width - 26}px`; node.style.top = `${y + (r.height - 20) / 2}px`; }
+    if (below) {
+      const left = Math.min(x, window.scrollX + document.documentElement.clientWidth - 320);
+      node.style.left = `${Math.max(window.scrollX + 8, left)}px`; node.style.top = `${y + r.height + 6}px`;
+    } else { node.style.left = `${x + r.width - 26}px`; node.style.top = `${y + (r.height - 20) / 2}px`; }
   }
 
   function showButton(el) {
@@ -132,12 +195,62 @@
 
   function send(msg) {
     return new Promise((resolve) => {
-      try { chrome.runtime.sendMessage(msg, (r) => resolve(r || { status: "error", message: "No answer from the extension." })); }
-      catch { resolve({ status: "error", message: "The extension was reloaded. Refresh the page." }); }
+      const none = { status: "error", message: "The Password Safe extension didn't answer." };
+      try {
+        if (globalThis.browser) api.runtime.sendMessage(msg).then((r) => resolve(r || none), () => resolve(none));
+        else api.runtime.sendMessage(msg, (r) => resolve(r || none));
+      } catch { resolve({ status: "error", message: "The extension was updated. Reload the page." }); }
     });
   }
 
+  /** A short, friendly line for each kind of failure. */
+  function explain(r, fallback) {
+    if (r.status === "locked") return r.message && !/^locked$|^not open$/.test(r.message) ? r.message : "Unlock a database in Password Safe.";
+    if (r.status === "denied") return /cancel|denied/i.test(r.message || "") ? "Not approved." : (r.message || "Not approved.");
+    if (r.status === "notFound") return "That entry no longer exists.";
+    return r.message || fallback;
+  }
+
+  /** Small white key on the red circle (inline SVG, so no fonts or remote images). */
+  function keyIcon() {
+    const span = el("span", "key");
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("width", "14"); svg.setAttribute("height", "14");
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("fill", "currentColor");
+    path.setAttribute("d", "M7.5 14a4.5 4.5 0 1 1 4.24-6H22v4h-2v3h-3v-3h-5.26A4.5 4.5 0 0 1 7.5 14zm0-3a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z");
+    svg.append(path); span.append(svg);
+    return span;
+  }
+
   function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+
+  function header() {
+    const h = el("div", "head");
+    const img = el("img"); img.src = ICON; img.alt = "";
+    const t = el("div"); t.append(el("div", "t", "Password Safe"), el("div", "s", location.hostname));
+    h.append(img, t);
+    return h;
+  }
+
+  function message(text, kind) {
+    const m = el("div", "msg" + (kind === "err" ? " err" : ""));
+    if (kind === "busy") m.append(el("span", "spin"));
+    m.append(el("span", null, text));
+    return m;
+  }
+
+  function footer() {
+    const f = el("div", "foot");
+    const n = el("button", "new");
+    n.append(el("span", "plus", "+"), el("span", null, `New Login for ${location.hostname}…`));
+    n.addEventListener("click", (e) => { if (e.isTrusted) create(); });
+    f.append(n, el("div", "hint", "Search all entries from the Password Safe toolbar button."));
+    return f;
+  }
+
+  function render(...parts) { ui.panel.replaceChildren(header(), ...parts); }
 
   async function togglePanel() {
     const u = ensureUI();
@@ -145,67 +258,58 @@
     if (!lastField) return;
     place(lastField, u.panel, true);
     u.panel.hidden = false;
-    renderStatus("Asking Password Safe…");
+    render(message("Loading…", "busy"));
     const r = await send({ type: "list" });
-    if (r.status !== "ok") { renderStatus(r.message || "Password Safe isn't available.", true); return; }
+    if (r.status !== "ok") { render(message(explain(r, "Password Safe isn't available."), "err")); return; }
     renderList(r.services || []);
   }
 
-  function header() {
-    const h = el("div", "head");
-    const img = el("img"); img.src = ICON; h.append(img, el("span", null, "Password Safe"));
-    return h;
-  }
-
-  function renderStatus(text, isError) {
-    const p = ui.panel; p.replaceChildren(header(), el("div", "note" + (isError ? " err" : ""), text));
-  }
-
-  function renderList(services) {
-    const p = ui.panel;
-    p.replaceChildren(header());
-    if (!services.length) p.append(el("div", "note", "No saved login for this site."));
+  function renderList(services, note) {
+    const list = el("div", "list");
+    if (!services.length) list.append(el("div", "empty", "No saved login for this site."));
     for (const s of services) {
       const b = el("button", "row");
-      b.append(el("div", null, s.group ? `${s.group} › ${s.name}` : s.name));
-      const db = s.database ? s.database.split("/").pop() : "";
-      b.append(el("div", "sub", [s.username, db].filter(Boolean).join(" · ")));
+      const txt = el("div", "txt");
+      txt.append(el("div", "name", s.group ? `${s.group} › ${s.name}` : s.name));
+      const db = s.database ? s.database.split("/").pop().replace(/\.psafe3$/i, "") : "";
+      const sub = [s.username, db].filter(Boolean).join(" · ");
+      if (sub) txt.append(el("div", "sub", sub));
+      b.append(keyIcon(), txt);
       b.addEventListener("click", (e) => { if (e.isTrusted) pick(s); });
-      p.append(b);
+      list.append(b);
     }
-    p.append(el("hr"));
-    const n = el("button", "new", `New login for ${location.hostname}…`);
-    n.addEventListener("click", (e) => { if (e.isTrusted) create(); });
-    p.append(n, el("div", "note", "To search all entries, click the Password Safe toolbar button."));
+    render(...(note ? [note] : []), list, footer());
+    lastServices = services;
   }
+  let lastServices = [];
 
   async function pick(s) {
-    renderStatus("Approve the request in Password Safe…");
+    renderList(lastServices, message("Approve the request in Password Safe…", "busy"));
     const r = await send({ type: "fill", entryID: s.id, database: s.database });
     if (r.status === "ok") closePanel();
-    else renderStatus(r.message || "Not filled.", true);
+    else renderList(lastServices, message(explain(r, "Not filled."), "err"));
   }
 
   async function create() {
     const field = lastField && !isPassword(lastField) ? lastField : (lastField ? usernameFor(lastField) : null);
-    renderStatus("Confirm the new login in Password Safe…");
+    renderList(lastServices, message("Finish the new entry in Password Safe…", "busy"));
     const r = await send({ type: "create", username: field ? field.value : "" });
     if (r.status === "ok") closePanel();
-    else renderStatus(r.message || "Not created.", true);
+    else renderList(lastServices, message(explain(r, "Not created."), "err"));
   }
 
   // ---------- events ----------
 
   document.addEventListener("focusin", (e) => {
     if (!e.isTrusted) return;
-    const t = e.target;
+    const t = e.composedPath()[0];   // the real input, even inside a web component
     if (isLoginField(t)) { lastField = t; showButton(t); }
   }, true);
 
   document.addEventListener("mousedown", (e) => {
     if (!ui || e.composedPath().includes(ui.host)) return;
     closePanel();
-    if (!isLoginField(e.target)) hideButton();
+    if (!isLoginField(e.composedPath()[0])) hideButton();
   }, true);
 
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePanel(); }, true);

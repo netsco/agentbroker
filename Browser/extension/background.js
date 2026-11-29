@@ -4,6 +4,7 @@
 // is for always comes from the browser (sender.origin / the active tab), never from what a
 // page or content script says, and filled values go back only to the frame that asked.
 
+const api = globalThis.browser ?? chrome;   // Firefox: browser.* (promises)
 const HOST = "org.pwsafe.mac.browser";
 let nextID = 1;
 
@@ -12,7 +13,7 @@ function ask(message) {
   return new Promise((resolve) => {
     let port;
     try {
-      port = chrome.runtime.connectNative(HOST);
+      port = api.runtime.connectNative(HOST);
     } catch (e) {
       resolve({ status: "error", message: "Password Safe isn't set up for this browser. Open Password Safe › Manage › Browser Extension…" });
       return;
@@ -24,7 +25,7 @@ function ask(message) {
     });
     port.onDisconnect.addListener(() => {
       if (done) return;
-      const err = chrome.runtime.lastError && chrome.runtime.lastError.message;
+      const err = api.runtime.lastError && api.runtime.lastError.message;
       resolve({ status: "error", message: err && /not found|forbidden/i.test(err)
         ? "Password Safe isn't set up for this browser. Open Password Safe › Manage › Browser Extension…"
         : "Password Safe didn't answer. Is it running?" });
@@ -40,7 +41,7 @@ function originOf(url) {
 /** Sends filled values to exactly one frame, which re-checks its own origin before filling. */
 async function deliver(tabId, frameId, origin, values) {
   try {
-    await chrome.tabs.sendMessage(tabId, { type: "pwsafe-fill", origin, username: values.username, password: values.password }, { frameId });
+    await api.tabs.sendMessage(tabId, { type: "pwsafe-fill", origin, username: values.username, password: values.password }, { frameId });
   } catch { /* the page went away */ }
 }
 
@@ -65,16 +66,16 @@ async function handle(msg, tabId, frameId, origin) {
   }
 }
 
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg.type !== "string") return false;
-  if (sender.id !== chrome.runtime.id) return false;
+  if (sender.id !== api.runtime.id) return false;
   let tabId, frameId, origin;
   if (sender.tab) {
     // From a content script: the browser tells us which page and frame it is.
     tabId = sender.tab.id; frameId = sender.frameId ?? 0; origin = sender.origin || originOf(sender.url);
   } else if (msg.fromPopup) {
     // From the toolbar popup: act on the active tab's top frame.
-    chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
+    api.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
       const o = tab && originOf(tab.url);
       if (!o) { sendResponse({ status: "error", message: "Password Safe only fills logins on web pages." }); return; }
       if (msg.type === "site") { sendResponse({ status: "ok", origin: o }); return; }
