@@ -126,10 +126,29 @@ final class PickerModel: ObservableObject {
         }
     }
 
+    /// "New login for <site>": the app asks the user to confirm (and edit) a new entry with a
+    /// generated password, saves it, and returns it to fill.
+    func createRemote() {
+        waiting = true
+        pendingName = hosts.first ?? ""
+        let req = AgentProtocol.Request(op: .autofillCreate, mode: .autofill, client: "AutoFill", hosts: hosts)
+        DispatchQueue.global().async {
+            let r = BridgeClient.send(req)
+            DispatchQueue.main.async {
+                self.waiting = false
+                if let r, r.status == .ok, let u = r.values?["username"], let p = r.values?["password"] {
+                    self.complete(u, p)
+                } else if let r, r.status != .denied {
+                    self.error = r.message ?? NSLocalizedString("Couldn't create the login.", comment: "")
+                }
+            }
+        }
+    }
+
     func pickRemote(_ s: AgentProtocol.ServiceInfo) {
         waiting = true
         pendingName = [s.name, s.username].filter { !$0.isEmpty }.joined(separator: " — ")
-        let req = AgentProtocol.Request(op: .autofill, mode: .autofill, client: "AutoFill", hosts: hosts, entryID: s.id)
+        let req = AgentProtocol.Request(op: .autofill, mode: .autofill, client: "AutoFill", hosts: hosts, entryID: s.id, database: s.database)
         DispatchQueue.global().async {
             let r = BridgeClient.send(req)
             DispatchQueue.main.async {
@@ -249,10 +268,17 @@ struct PickerView: View {
                         Button { model.pickRemote(s) } label: {
                             VStack(alignment: .leading) {
                                 Text(s.group.isEmpty ? s.name : s.group + " › " + s.name).font(.body)
-                                Text([s.username, AutoFillShared.host(s.url) ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                                Text([s.username, AutoFillShared.host(s.url) ?? "", s.database.map { URL(fileURLWithPath: $0).lastPathComponent } ?? ""]
+                                        .filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
                             }
                         }.buttonStyle(.plain).disabled(model.waiting)
                     }
+                }
+                if let site = model.hosts.first {
+                    Button { model.createRemote() } label: {
+                        Label(String(format: NSLocalizedString("New login for %@…", comment: ""), site), systemImage: "person.badge.plus")
+                    }
+                    .buttonStyle(.link).disabled(model.waiting)
                 }
                 HStack { Spacer(); Button(NSLocalizedString("Cancel", comment: "")) { model.cancel() }.keyboardShortcut(.cancelAction) }
             } else if model.db == nil {

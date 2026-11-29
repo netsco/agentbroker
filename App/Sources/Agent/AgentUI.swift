@@ -114,6 +114,7 @@ struct AgentRequestView: View {
                         .font(.headline)
                     // Only verified identity here: the request's own client label is attacker-controlled.
                     Text(peer.isBundledAgentHelper ? (request.client ?? "pwsafe-agent")
+                         : peer.isBrowserHost ? String(format: L("Password Safe extension in %@"), peer.browserName ?? "")
                          : (peer.isOurAutoFillExtension ? L("Password Safe AutoFill")
                             : String(format: L("Unverified program: %@"), URL(fileURLWithPath: peer.executable).lastPathComponent)))
                         .font(.caption).foregroundStyle(.secondary)
@@ -316,7 +317,7 @@ struct AgentAccessView: View {
             Table(shown) {
                 TableColumn(L("Time")) { r in Text(Fmt.date(r.time)).font(.caption) }.width(min: 110, ideal: 130)
                 TableColumn(L("Source")) { r in
-                    Label(r.sourceLabel, systemImage: r.source == "autofill" ? "globe" : "sparkles").font(.caption)
+                    Label(r.sourceLabel, systemImage: r.source == "autofill" ? "globe" : (r.source == "browser" ? "puzzlepiece.extension" : "sparkles")).font(.caption)
                 }.width(min: 70, ideal: 90)
                 TableColumn(L("Event")) { r in Text(r.event + (r.mode.map { " (\($0))" } ?? "")).font(.caption) }.width(min: 80, ideal: 110)
                 TableColumn(L("Decision")) { r in

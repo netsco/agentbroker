@@ -192,6 +192,7 @@ enum MainMenu {
         m.addItem(.separator())
         m.addItem(item("Password Policies…", #selector(MainWindowController.showPasswordPolicies(_:))))
         m.addItem(item("AutoFill…", #selector(MainWindowController.configureAutoFill(_:))))
+        m.addItem(item("Browser Extension…", #selector(AppController.showBrowserExtension(_:)), target: AppController.shared))
         m.addItem(item("AI Agent Access…", #selector(MainWindowController.showAgentAccess(_:))))
         m.addItem(item("Generate Password…", #selector(AppController.generatePassword(_:)), "p", [.command, .option], target: app))
         m.addItem(item("Yubikey…", #selector(MainWindowController.showYubiKeyConfig(_:))))
