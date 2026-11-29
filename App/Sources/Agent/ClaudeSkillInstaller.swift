@@ -24,7 +24,14 @@ enum ClaudeSkillInstaller {
                         Bundle.main.url(forResource: "SKILL", withExtension: "md"),
               let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         let agent = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/pwsafe-agent").path
-        return text.replacingOccurrences(of: defaultAgentPath, with: agent)
+        // The template shows the path double-quoted for a shell; substitute a single-quoted
+        // one so an unusual app name ($, `, quotes) can't turn into shell syntax.
+        return text.replacingOccurrences(of: "\"" + defaultAgentPath + "\"", with: shellQuote(agent))
+    }
+
+    /// POSIX single-quoting: safe for any path in a shell command.
+    nonisolated static func shellQuote(_ s: String) -> String {
+        "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     static func installedText(_ c: Client) -> String? {
@@ -44,16 +51,31 @@ enum ClaudeSkillInstaller {
         try install(text, to: destination(c))
     }
 
-    static func remove(_ c: Client) throws { try FileManager.default.removeItem(at: destination(c)) }
+    /// Removes only SKILL.md (and the folder if that leaves it empty); anything else the user
+    /// put there stays. A symlinked skill folder is unlinked, never followed.
+    static func remove(_ c: Client) throws {
+        let fm = FileManager.default
+        let dir = destination(c)
+        if (try? fm.destinationOfSymbolicLink(atPath: dir.path)) != nil { try fm.removeItem(at: dir); return }
+        let file = dir.appendingPathComponent("SKILL.md")
+        if fm.fileExists(atPath: file.path) { try fm.removeItem(at: file) }
+        if (try? fm.contentsOfDirectory(atPath: dir.path))?.isEmpty == true { try fm.removeItem(at: dir) }
+    }
 
+    /// Writes SKILL.md only. An edited copy is kept as SKILL.md.bak; a symlinked skill folder
+    /// (e.g. into a repo) is replaced by a real folder rather than written through.
     private static func install(_ text: String, to destination: URL) throws {
         let fm = FileManager.default
-        // Replace a symlink or old copy with a real folder.
-        if (try? destination.checkResourceIsReachable()) == true || (try? fm.destinationOfSymbolicLink(atPath: destination.path)) != nil {
-            try fm.removeItem(at: destination)
-        }
+        if (try? fm.destinationOfSymbolicLink(atPath: destination.path)) != nil { try fm.removeItem(at: destination) }
         try fm.createDirectory(at: destination, withIntermediateDirectories: true)
-        try Data(text.utf8).write(to: destination.appendingPathComponent("SKILL.md"), options: .atomic)
+        let file = destination.appendingPathComponent("SKILL.md")
+        if (try? fm.destinationOfSymbolicLink(atPath: file.path)) != nil { try fm.removeItem(at: file) }
+        if let old = try? String(contentsOf: file, encoding: .utf8), old != text, !old.isEmpty {
+            let bak = destination.appendingPathComponent("SKILL.md.bak")
+            try? fm.removeItem(at: bak)
+            try fm.copyItem(at: file, to: bak)
+        }
+        try Data(text.utf8).write(to: file, options: .atomic)
     }
 }
 

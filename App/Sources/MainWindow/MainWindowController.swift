@@ -55,7 +55,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         self.session = session
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 720),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        w.minSize = NSSize(width: 680, height: 640)
+        // Small enough for a narrow side-by-side layout; extra toolbar buttons go into the » menu.
+        w.minSize = NSSize(width: 460, height: 360)
         w.titlebarSeparatorStyle = .line
         w.setFrameAutosaveName("PasswordSafeMain")
         w.tabbingMode = .disallowed
@@ -129,19 +130,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             findBar.leadingAnchor.constraint(equalTo: left.leadingAnchor),
             findBar.trailingAnchor.constraint(equalTo: left.trailingAnchor),
             findBar.bottomAnchor.constraint(equalTo: left.bottomAnchor),
-            left.widthAnchor.constraint(greaterThanOrEqualToConstant: 280),
+            left.widthAnchor.constraint(greaterThanOrEqualToConstant: 200),
         ])
         let detailHost = NSHostingView(rootView: EntryDetailView(model: detail))
         detailHost.sizingOptions = []
-        detailHost.widthAnchor.constraint(greaterThanOrEqualToConstant: 260).isActive = true
+        detailHost.widthAnchor.constraint(greaterThanOrEqualToConstant: 240).isActive = true
         detailPane = detailHost
 
         split.isVertical = true
         split.dividerStyle = .thin
         split.addArrangedSubview(left)
         split.addArrangedSubview(detailHost)
-        split.setHoldingPriority(.defaultLow, forSubviewAt: 0)
-        split.setHoldingPriority(.defaultHigh - 1, forSubviewAt: 1)
+        // Window resizing goes to the list first; both stay below the divider-drag priority
+        // (490), otherwise the divider can't be dragged.
+        split.setHoldingPriority(.init(250), forSubviewAt: 0)
+        split.setHoldingPriority(.init(260), forSubviewAt: 1)
         split.autosaveName = "PasswordSafeSplit"
         detailHost.isHidden = !AppPrefs.shared.boolDefault("ShowDetailPane", true)
 
@@ -204,11 +207,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let transparency = ap.bool("EnableWindowTransparency") ? ap.int("WindowTransparency") : 0
         w.alphaValue = CGFloat(100 - transparency) / 100
         if !toolbarApplied { w.toolbar?.isVisible = ap.bool("ShowToolbar"); toolbarApplied = true }
-        switch ap.int("DisplayMode") {
-        case 1: NSApp.appearance = NSAppearance(named: .aqua)
-        case 2: NSApp.appearance = NSAppearance(named: .darkAqua)
-        default: NSApp.appearance = nil
-        }
+        AppController.applyAppearance()
     }
 
     // MARK: Reload
@@ -367,8 +366,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard let w = window, session.isLocked else { return }
         MasterPasswordPanel.present(on: w, mode: .unlock(name: session.displayName, url: session.url)) { [weak self] result in
             guard let self, case .ok(let pass, _) = result else { return }
-            do { try self.session.unlock(passphrase: pass); self.expandInitially() }
-            catch { Alerts.error(error.localizedDescription) }
+            do {
+                try self.session.unlock(passphrase: pass)
+                if let u = self.session.url { SavedUnlock.opened(u, passphrase: pass) }
+                self.expandInitially()
+            } catch {
+                if case PWSError.wrongPassphrase = error, let u = self.session.url { _ = SavedUnlock.failed(u) }
+                Alerts.error(error.localizedDescription)
+            }
         }
     }
 

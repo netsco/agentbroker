@@ -62,9 +62,12 @@ func runWithSecrets(_ cmd: [String], env secrets: [String: String], files: [Stri
     var redact = secrets
     for (k, v) in files {
         redact[k] = v
+        // Each line too, so printing part of a key or config is caught. Lines under 4
+        // characters ("{", "}") are left alone, or ordinary output would be garbled; redaction
+        // only matches exact text, so transformed output (base64, hashes) isn't covered.
         for (i, line) in v.split(whereSeparator: \.isNewline).enumerated() {
-            let t = line.trimmingCharacters(in: .whitespaces)
-            if t.count >= 8 { redact["\(k)#\(i + 1)"] = t }
+            let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if t.count >= 4 { redact["\(k)#\(i + 1)"] = t }
         }
     }
     var env = ProcessInfo.processInfo.environment
@@ -76,10 +79,17 @@ func runWithSecrets(_ cmd: [String], env secrets: [String: String], files: [Stri
         guard pipe(&fds) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
         return (fds[0], fds[1])
     }
-    let out = try makePipe(), err = try makePipe()
+    // Every descriptor is tracked from the moment it exists, so a failure part-way through
+    // closes the ones already made.
+    var opened: [Int32] = []
+    func tracked() throws -> (r: Int32, w: Int32) {
+        do { let p = try makePipe(); opened += [p.r, p.w]; return p }
+        catch { opened.forEach { close($0) }; throw error }
+    }
+    let out = try tracked(), err = try tracked()
     var filePipes: [(name: String, value: String, r: Int32, w: Int32, childFD: Int32)] = []
     for (i, (k, v)) in files.sorted(by: { $0.key < $1.key }).enumerated() {
-        let p = try makePipe()
+        let p = try tracked()
         let fd = Int32(3 + i)
         filePipes.append((k, v, p.r, p.w, fd))
         env[k] = "/dev/fd/\(fd)"
@@ -97,7 +107,10 @@ func runWithSecrets(_ cmd: [String], env secrets: [String: String], files: [Stri
     posix_spawnattr_init(&attr)
     defer { posix_spawnattr_destroy(&attr) }
     // Only the descriptors set up above reach the child.
-    posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT))
+    // Children get the default SIGPIPE (we ignore it ourselves).
+    var sigs = sigset_t(); sigemptyset(&sigs); sigaddset(&sigs, SIGPIPE)
+    posix_spawnattr_setsigdefault(&attr, &sigs)
+    posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF))
 
     let argv: [UnsafeMutablePointer<CChar>?] = cmd.map { strdup($0) } + [nil]
     let envp: [UnsafeMutablePointer<CChar>?] = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
@@ -114,15 +127,27 @@ func runWithSecrets(_ cmd: [String], env secrets: [String: String], files: [Stri
 
     // Feed each file secret into its pipe, then close it (EOF). If the program never reads
     // it, the write fails harmlessly when the program exits.
+    // Feeding stops when the command exits, even if something it started in the background
+    // still holds the pipe open without reading it.
+    final class Flag: @unchecked Sendable { private let l = NSLock(); private var v = false
+        func set() { l.lock(); v = true; l.unlock() }; var isSet: Bool { l.lock(); defer { l.unlock() }; return v } }
+    let childExited = Flag()
     let feeders = DispatchGroup()
     for p in filePipes {
         let data = Data(p.value.utf8), fd = p.w
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
         DispatchQueue.global().async(group: feeders) {
             var off = 0
-            while off < data.count {
+            while off < data.count && !childExited.isSet {
                 let n = data.withUnsafeBytes { write(fd, $0.baseAddress! + off, data.count - off) }
-                if n < 0 { if errno == EINTR { continue }; break }
-                off += n
+                if n > 0 { off += n; continue }
+                if n < 0 && errno == EINTR { continue }
+                if n < 0 && errno == EAGAIN {
+                    var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                    _ = poll(&pfd, 1, 100)
+                    continue
+                }
+                break
             }
             close(fd)
         }
@@ -147,6 +172,7 @@ func runWithSecrets(_ cmd: [String], env secrets: [String: String], files: [Stri
     }
     var status: Int32 = 0
     while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
+    childExited.set()
     feeders.wait()
     outH.readabilityHandler = nil
     errH.readabilityHandler = nil

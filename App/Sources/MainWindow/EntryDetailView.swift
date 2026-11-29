@@ -30,7 +30,7 @@ struct EntryDetailView: View {
                 placeholder(symbol: "key.horizontal", title: L("No Selection"), subtitle: L("Select an entry to see its details."))
             }
         }
-        .frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: 240, maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .textBackgroundColor))
     }
 

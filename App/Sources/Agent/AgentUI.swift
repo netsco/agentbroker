@@ -308,11 +308,21 @@ private struct AgentSettingsTab: View {
                         Text(e.group.isEmpty ? e.title : e.group + " › " + e.title)
                         Text(s.displayName).font(.caption).foregroundStyle(.secondary)
                         Spacer()
-                        Button(L("Remove")) { AgentAccess.set(e.uuid, allowed: false, in: s); refresh += 1 }
+                        Button(L("Remove")) {
+                            // Act only on a database that is still open and unlocked (locking
+                            // changes how access is stored), and on an entry still allowed.
+                            if AppController.shared.windows.contains(where: { $0.session === s }), !s.isLocked,
+                               AgentAccess.isAllowed(e.uuid, in: s) {
+                                AgentAccess.set(e.uuid, allowed: false, in: s)
+                            }
+                            refresh += 1
+                        }
                     }
                 }
             }
             .id(refresh)
+            // Follow databases being locked, unlocked, opened and closed.
+            .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in refresh += 1 }
             if !grants.grants.isEmpty {
                 Section(L("Active grants")) {
                     ForEach(Array(grants.grants.keys), id: \.self) { k in
@@ -393,8 +403,8 @@ private struct AgentClientsTab: View {
             Section(L("MCP server")) {
                 Text(L("Tools: list_services, run_with_secrets (inject; files through pipes) and reveal_secret."))
                     .font(.caption).foregroundStyle(.secondary)
-                commandRow("Claude Code", "claude mcp add password-safe -- \"\(cli)\" mcp")
-                commandRow("Codex", "codex mcp add password-safe -- \"\(cli)\" mcp")
+                commandRow("Claude Code", "claude mcp add password-safe -- \(ClaudeSkillInstaller.shellQuote(cli)) mcp")
+                commandRow("Codex", "codex mcp add password-safe -- \(ClaudeSkillInstaller.shellQuote(cli)) mcp")
                 LabeledContent(L("Other clients")) { Button(L("Copy MCP Config")) { AgentInstall.copyMCPConfig() } }
             }
             Section(L("Command line")) { commandRow("pwsafe-agent", cli) }
@@ -464,15 +474,11 @@ enum AgentInstall {
 
     static func copyMCPConfig() {
         let path = cliPath ?? "pwsafe-agent"
-        let cfg = """
-        {
-          "mcpServers": {
-            "password-safe": { "command": "\(path)", "args": ["mcp"] }
-          }
-        }
-        """
-        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(cfg, forType: .string)
-        Alerts.info(L("MCP configuration copied"), info: L("Add it to your MCP client's configuration, e.g. for Claude Code run:\nclaude mcp add password-safe -- ") + path + " mcp")
+        // Real JSON (any path is escaped correctly).
+        let cfg: [String: Any] = ["mcpServers": ["password-safe": ["command": path, "args": ["mcp"]]]]
+        let data = (try? JSONSerialization.data(withJSONObject: cfg, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])) ?? Data()
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(String(decoding: data, as: UTF8.self), forType: .string)
+        Alerts.info(L("MCP configuration copied"), info: L("Add it to your MCP client's configuration, e.g. for Claude Code run:\nclaude mcp add password-safe -- ") + ClaudeSkillInstaller.shellQuote(path) + " mcp")
     }
 }
 

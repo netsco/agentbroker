@@ -587,7 +587,10 @@ extension MainWindowController: NSMenuItemValidation, NSMenuDelegate, NSToolbarI
             guard self.session.verify(passphrase: old) else { Alerts.error(L("The old master password is not correct")); return }
             // Upstream: moving to a plain password forgets the stored YubiKey secret.
             let clearYubi = !newIsYubi && self.session.db.yubiSecretKey != nil
-            if self.session.changeMasterPassword(from: old, to: new, clearYubiSecret: clearYubi) { Alerts.info(L("The master password has been changed.")) }
+            if self.session.changeMasterPassword(from: old, to: new, clearYubiSecret: clearYubi) {
+                if let u = self.session.url { SavedUnlock.passwordChanged(u, to: new, yubiKey: newIsYubi) }
+                Alerts.info(L("The master password has been changed."))
+            }
         }
     }
 

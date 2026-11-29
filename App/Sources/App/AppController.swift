@@ -19,7 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillFinishLaunching(_ n: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false   // no "Show Tab Bar" items
-        signal(SIGPIPE, SIG_IGN)   // a closed socket or pipe is an error to handle, not a reason to exit
+        signal(SIGPIPE, SIG_IGN)
+        AppController.applyAppearance()   // before any dialog, so the first one matches too   // a closed socket or pipe is an error to handle, not a reason to exit
         if let u = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"), let icon = NSImage(contentsOf: u) {
             NSApp.applicationIconImage = icon   // alerts use it even before LaunchServices catches up
         }   // alerts use it even before LaunchServices catches up
@@ -60,6 +61,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 final class AppController: NSObject {
     static let shared = AppController()
     private(set) var windows: [MainWindowController] = []
+
+    /// Options › Display: system, light or dark, for every window and dialog.
+    static func applyAppearance() {
+        switch AppPrefs.shared.int("DisplayMode") {
+        case 1: NSApp.appearance = NSAppearance(named: .aqua)
+        case 2: NSApp.appearance = NSAppearance(named: .darkAqua)
+        default: NSApp.appearance = nil
+        }
+    }
     private var idleTimer: Timer?
 
     func start() {
@@ -124,6 +134,7 @@ final class AppController: NSObject {
                                                       backupPolicy: AppPrefs.shared.backupPolicy)
             let s = DatabaseSession(document: doc, db: db)
             RecentDatabases.shared.add(url)
+            SavedUnlock.opened(url, passphrase: passphrase)
             addWindow(for: s)
             ExpiryWarning.checkOnOpen(session: s)
             AutoFillManager.shared.sessionUpdated(s)
@@ -138,7 +149,9 @@ final class AppController: NSObject {
             default: break
             }
         } catch PWSError.wrongPassphrase {
-            Alerts.error(L("Incorrect master password"))
+            let usedSaved = SavedUnlock.failed(url)
+            Alerts.error(L("Incorrect master password"),
+                         info: usedSaved ? L("The password saved in the keychain didn't open this file. Type the master password; with “Remember in Keychain” ticked, the saved one is replaced.") : "")
             open(url: url, readOnly: readOnly)
         } catch PWSError.integrityCheckFailed {
             let a = NSAlert()

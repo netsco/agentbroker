@@ -81,9 +81,44 @@ struct MasterPasswordView: View {
     @State private var yubiLease: YubiKeyMonitor.Lease?
 
     /// Ends YubiKey polling and any pending request, then reports the result.
-    func done(_ r: MasterPasswordPanel.Result) { endYubi(); onDone(r) }
+    @State private var closed = false
+    /// Ends the dialog exactly once; a late keychain or YubiKey result after that is ignored.
+    func done(_ r: MasterPasswordPanel.Result) {
+        guard !closed else { return }
+        closed = true
+        attempt?.cancel(); attempt = nil
+        endYubi(); onDone(r)
+    }
 
     func endYubi() { yubi.cancel(); yubiNew.cancel(); yubiLease?.end() }
+
+    // Remember in Keychain (open/unlock): the database file this dialog is for.
+    @State private var saved = false
+    @State private var remember = false
+    @State private var triedKeychain = false
+    @State private var attempt: SavedUnlock.Attempt?
+    var keychainURL: URL? {
+        switch mode {
+        case .open(let url, _): url
+        case .unlock(_, let url): url
+        default: nil
+        }
+    }
+
+    /// Touch ID / Mac password → the saved master password → OK.
+    func useKeychain() {
+        guard let url = keychainURL else { return }
+        warning = ""
+        let ro = readOnly
+        // Unticked "Remember" before using the saved password: forget it once this open succeeds.
+        SavedUnlock.request(remember ? nil : .forget, for: url)
+        attempt?.cancel()
+        attempt = SavedUnlock.load(for: url) { p in
+            attempt = nil
+            if let p { done(.ok(p, readOnly: ro)) }
+            else { focused = true }   // cancelled or failed: type the password instead
+        }
+    }
 
     var title: String {
         switch mode {
@@ -95,37 +130,65 @@ struct MasterPasswordView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 52, height: 52)
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 14) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 56, height: 56)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.headline)
-                    switch mode {
-                    case .open(let url, _): Text(url.path).font(.caption).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
-                    case .unlock(let name, _): Text(name).font(.caption).foregroundStyle(.secondary)
-                    case .create(let url): Text(url.path).font(.caption).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
-                    default: EmptyView()
+                    Text(title).font(.title3.weight(.semibold))
+                    Group {
+                        switch mode {
+                        case .open(let url, _): Text(url.lastPathComponent).help(url.path)
+                        case .unlock(let name, _): Text(name)
+                        case .create(let url): Text(url.lastPathComponent).help(url.path)
+                        default: EmptyView()
+                        }
+                    }
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
+                if case .change = mode {
+                    labelled(L("Old master password"), $old, focus: true)
+                    labelled(L("New master password"), $pass)
+                    labelled(L("Confirm new password"), $confirm)
+                } else if case .create = mode {
+                    labelled(L("Master password"), $pass, focus: true)
+                    labelled(L("Confirm"), $confirm)
+                } else {
+                    secret(L("Master password"), $pass).focused($focused)
+                }
+                if saved {
+                    Button { useKeychain() } label: {
+                        Label(SavedUnlock.buttonTitle, systemImage: SavedUnlock.biometrics ? "touchid" : "lock.open")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .controlSize(.large)
+                }
+            }
+
+            let showOptions: Bool = { if case .open = mode { return true }; return keychainURL != nil }()
+            if showOptions {
+                VStack(alignment: .leading, spacing: 8) {
+                    if case .open = mode { Toggle(L("Open as read-only"), isOn: $readOnly) }
+                    if keychainURL != nil {
+                        Toggle(isOn: $remember) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(L("Remember in Keychain"))
+                                Text(SavedUnlock.rememberDetail).font(.caption).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
                     }
                 }
+                .toggleStyle(.checkbox)
             }
-            Form {
-                if case .change = mode {
-                    field(L("Old master password:"), $old).focused($focused)
-                    field(L("New master password:"), $pass)
-                    field(L("Confirm new password:"), $confirm)
-                } else if case .create = mode {
-                    field(L("Master password:"), $pass).focused($focused)
-                    field(L("Confirm:"), $confirm)
-                } else {
-                    field(L("Master password:"), $pass).focused($focused)
-                }
-                Toggle(L("Show master password"), isOn: $show)
-                if case .open = mode { Toggle(L("Open as read-only"), isOn: $readOnly) }
-            }
+
             yubiControls
             if capsLock { Label(L("Caps Lock is on"), systemImage: "capslock.fill").foregroundStyle(.orange).font(.caption) }
             if !warning.isEmpty { Text(warning).foregroundStyle(.red).font(.caption).fixedSize(horizontal: false, vertical: true) }
-            HStack {
+
+            HStack(spacing: 8) {
                 if case .open = mode {
                     Button(L("New…")) { done(.newDatabase) }
                     Button(L("Open Other…")) { done(.openOther) }
@@ -135,25 +198,51 @@ struct MasterPasswordView: View {
                 // BR1465: no closing with OK while a YubiKey request is in the air.
                 Button(L("OK"), action: submit).keyboardShortcut(.defaultAction).disabled(pass.isEmpty || yubi.busy || yubiNew.busy)
             }
+            .padding(.top, 2)
         }
-        .padding(20)
-        .frame(width: 440)
+        .padding(.horizontal, 24).padding(.vertical, 22)
+        .frame(width: 460)
         .onAppear {
             focused = true
             DispatchQueue.main.async { focused = true } // after the window becomes key
             if case .open(_, let ro) = mode { readOnly = ro }
             if yubiLease == nil { yubiLease = YubiKeyMonitor.shared.start() }
+            if let url = keychainURL {
+                saved = SavedUnlock.isSaved(url); remember = saved
+                // Offer Touch ID straight away when a password is saved.
+                // Through the main run loop: this dialog may be running modally inside a
+                // main-queue block, where DispatchQueue.main wouldn't run until it closes.
+                if saved && !triedKeychain { triedKeychain = true; SavedUnlock.onMainRunLoop { useKeychain() } }
+            }
         }
-        .onDisappear { endYubi() }
+        .onDisappear { endYubi(); attempt?.cancel(); attempt = nil }
         .onChange(of: old) { if oldYubiPasskey != nil { oldYubiPasskey = nil; yubi.setMessage(nil) } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didUpdateNotification)) { _ in
             let c = NSEvent.modifierFlags.contains(.capsLock); if c != capsLock { capsLock = c }
         }
     }
 
-    @ViewBuilder func field(_ label: String, _ text: Binding<String>) -> some View {
-        if show { TextField(label, text: text).font(.body.monospaced()) }
-        else { SecureField(label, text: text) }
+    /// A password box with a show/hide eye (Windows: "Show master password").
+    func secret(_ prompt: String, _ text: Binding<String>) -> some View {
+        HStack(spacing: 6) {
+            Group {
+                if show { TextField("", text: text, prompt: Text(prompt)).font(.body.monospaced()) }
+                else { SecureField("", text: text, prompt: Text(prompt)) }
+            }
+            .textFieldStyle(.plain)
+            Button { show.toggle() } label: { Image(systemName: show ? "eye.slash" : "eye").foregroundStyle(.secondary) }
+                .buttonStyle(.plain).help(show ? L("Hide master password") : L("Show master password"))
+        }
+        .padding(.horizontal, 9).padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: .textBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.primary.opacity(0.15)))
+    }
+
+    func labelled(_ label: String, _ text: Binding<String>, focus: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.callout).foregroundStyle(.secondary)
+            if focus { secret(label, text).focused($focused) } else { secret(label, text) }
+        }
     }
 
     func submit() {
@@ -168,8 +257,15 @@ struct MasterPasswordView: View {
             }
             if case .change = mode { done(.changed(old: oldYubiPasskey ?? old, new: pass)) } else { done(.ok(pass, readOnly: false)) }
         default:
+            noteKeychainChoice()
             done(.ok(pass, readOnly: readOnly))
         }
+    }
+
+    /// A typed password: remember it (or forget the saved one) once the database opens.
+    func noteKeychainChoice() {
+        guard let url = keychainURL else { return }
+        SavedUnlock.request(remember ? .remember : (saved ? .forget : nil), for: url)
     }
 
     // MARK: YubiKey
@@ -192,6 +288,8 @@ struct MasterPasswordView: View {
             guard pass == confirm else { warning = L("The two entries do not match."); return }
         }
         let ro = readOnly
+        // A YubiKey database isn't remembered: a saved passkey would open it without the key.
+        if let url = keychainURL { SavedUnlock.request(saved ? .forget : nil, for: url) }
         yubi.run(password: pass) { passkey in done(.ok(passkey, readOnly: ro)) }
     }
 
