@@ -1,0 +1,278 @@
+import AppKit
+import Combine
+import SwiftUI
+import PasswordSafeCore
+
+/// Menu bar extra: the Windows system tray icon (SystemTray.cpp, IDR_POPTRAY).
+/// Shown when UseSystemTray is on, unless HideSystemTray is on and the
+/// application hot key is active (as upstream). The icon shows whether no
+/// database is open, all are locked, or one is unlocked; the menu is rebuilt
+/// each time it opens.
+@MainActor
+final class StatusItemController: NSObject, NSMenuDelegate {
+    static let shared = StatusItemController()
+    private var item: NSStatusItem?
+    private var sessionWatchers = Set<AnyCancellable>()
+    private var watchedSessions: [ObjectIdentifier] = []
+    private var prefsObserver: AnyCancellable?
+
+    override init() {
+        super.init()
+        prefsObserver = NotificationCenter.default.publisher(for: .appPrefsChanged)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.update() }
+    }
+
+    /// Called by AppController when windows or lock state change, and on preference changes.
+    func update() {
+        GlobalHotKey.shared.sync()
+        let ap = AppPrefs.shared
+        let hotKeyActive = ap.bool("HotKeyEnabled") && ap.int("HotKey") > 0
+        let show = ap.bool("UseSystemTray") && !(ap.bool("HideSystemTray") && hotKeyActive)
+        if !show {
+            if let i = item { NSStatusBar.system.removeStatusItem(i); item = nil }
+            return
+        }
+        if item == nil {
+            let i = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+            let m = NSMenu()
+            m.delegate = self
+            i.menu = m
+            item = i
+        }
+        watchSessions()
+        refreshIcon()
+    }
+
+    private var windows: [MainWindowController] { AppController.shared.windows }
+
+    /// Re-subscribes to each open session so locking/unlocking one window updates the icon.
+    private func watchSessions() {
+        let ids = windows.map { ObjectIdentifier($0.session) }
+        guard ids != watchedSessions else { return }
+        watchedSessions = ids
+        sessionWatchers.removeAll()
+        for wc in windows {
+            wc.session.changed.receive(on: RunLoop.main).sink { [weak self] in self?.refreshIcon() }.store(in: &sessionWatchers)
+        }
+    }
+
+    private func refreshIcon() {
+        guard let button = item?.button else { return }
+        let symbol: String, tip: String
+        if windows.isEmpty {
+            symbol = "key"; tip = L("Password Safe") + " — " + L("No database open")
+        } else if windows.allSatisfy({ $0.session.isLocked }) {
+            symbol = "lock.fill"; tip = L("Password Safe") + " — " + L("Locked") + ": " + names
+        } else {
+            symbol = "lock.open.fill"; tip = L("Password Safe") + ": " + names
+        }
+        let img = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
+        img?.isTemplate = true
+        button.image = img
+        button.toolTip = tip
+        button.appearsDisabled = windows.isEmpty
+    }
+
+    private var names: String { windows.map(\.session.displayName).joined(separator: ", ") }
+
+    // MARK: Menu
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        for wc in windows {
+            let s = wc.session
+            let header = NSMenuItem(title: s.displayName + (s.isReadOnly ? " [" + L("Read-only") + "]" : ""), action: #selector(showWindow(_:)), keyEquivalent: "")
+            header.target = self; header.representedObject = wc
+            header.image = NSImage(systemSymbolName: s.isLocked ? "lock.fill" : "lock.open", accessibilityDescription: nil)
+            menu.addItem(header)
+            let lock = NSMenuItem(title: s.isLocked ? L("Unlock") : L("Lock"), action: #selector(toggleLock(_:)), keyEquivalent: "")
+            lock.target = self; lock.representedObject = wc
+            lock.indentationLevel = 1
+            menu.addItem(lock)
+            if !s.isLocked {
+                let re = NSMenuItem(title: L("Recent Entries History"), action: nil, keyEquivalent: "")
+                re.submenu = recentEntriesMenu(for: wc)
+                re.indentationLevel = 1
+                menu.addItem(re)
+            }
+            let close = NSMenuItem(title: L("Close"), action: #selector(closeDatabase(_:)), keyEquivalent: "")
+            close.target = self; close.representedObject = wc; close.indentationLevel = 1
+            menu.addItem(close)
+            menu.addItem(.separator())
+        }
+        add(menu, L("Open…"), #selector(openOther))
+        menu.addItem(.separator())
+        add(menu, L("Clear Clipboard"), #selector(clearClipboard))
+        add(menu, L("Options…"), #selector(showOptions))
+        add(menu, L("About Password Safe"), #selector(showAbout))
+        menu.addItem(.separator())
+        add(menu, L("Quit Password Safe"), #selector(quit))
+    }
+
+    @discardableResult
+    private func add(_ m: NSMenu, _ title: String, _ sel: Selector, _ obj: Any? = nil) -> NSMenuItem {
+        let i = NSMenuItem(title: title, action: sel, keyEquivalent: "")
+        i.target = self; i.representedObject = obj
+        m.addItem(i)
+        return i
+    }
+
+    /// Recent Entries submenu (from the database's RUE list, limited to MaxREItems).
+    private func recentEntriesMenu(for wc: MainWindowController) -> NSMenu {
+        let m = NSMenu()
+        let s = wc.session
+        add(m, L("Clear Recent History"), #selector(clearRecent(_:)), wc)
+        let h1 = NSMenuItem(title: L("Note: Entry format is «Group» «Title» «Username»"), action: nil, keyEquivalent: ""); h1.isEnabled = false
+        let h2 = NSMenuItem(title: L("Note: Empty fields are shown as « »"), action: nil, keyEquivalent: ""); h2.isEnabled = false
+        m.addItem(h1); m.addItem(h2)
+        m.addItem(.separator())
+        let maxN = max(AppPrefs.shared.int("MaxREItems"), 0)
+        let entries = s.db.recentlyUsed.compactMap(s.entry).prefix(maxN)
+        for e in entries {
+            let title = [e.group, e.title, e.username].map { "«\($0.isEmpty ? " " : $0)»" }.joined(separator: " ")
+            let it = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            it.submenu = entryMenu(e, wc: wc)
+            m.addItem(it)
+        }
+        return m
+    }
+
+    private struct Target { let wc: MainWindowController; let uuid: UUID }
+
+    private func entryMenu(_ e: Entry, wc: MainWindowController) -> NSMenu {
+        let m = NSMenu()
+        let r = wc.resolvedForUse(e)
+        let t = Target(wc: wc, uuid: e.uuid)
+        let isMailURL = r.url.lowercased().hasPrefix("mailto:")
+        add(m, L("Select"), #selector(selectEntry(_:)), t)
+        m.addItem(.separator())
+        add(m, L("Copy Password to Clipboard"), #selector(copyPassword(_:)), t)
+        if !r.username.isEmpty { add(m, L("Copy Username to Clipboard"), #selector(copyUsername(_:)), t) }
+        if !r.notes.isEmpty { add(m, L("Copy Notes to Clipboard"), #selector(copyNotes(_:)), t) }
+        add(m, L("Perform AutoType"), #selector(autotype(_:)), t)
+        if !r.url.isEmpty && !isMailURL { add(m, L("Copy URL to Clipboard"), #selector(copyURL(_:)), t) }
+        if !r.email.isEmpty { add(m, L("Copy Email to Clipboard"), #selector(copyEmail(_:)), t) }
+        if !r.url.isEmpty && !isMailURL {
+            add(m, L("Browse to URL"), #selector(browse(_:)), t)
+            add(m, L("Browse to URL + AutoType"), #selector(browseAutotype(_:)), t)
+            if !AppPrefs.shared.string("AltBrowser").isEmpty { add(m, L("Browse to URL w/Alt Browser"), #selector(browseAlt(_:)), t) }
+        }
+        if !r.email.isEmpty || isMailURL { add(m, L("Send Email"), #selector(sendEmail(_:)), t) }
+        if !r.runCommand.isEmpty { add(m, L("Run Command"), #selector(runCommand(_:)), t) }
+        add(m, L("Delete from Recent Entry List"), #selector(deleteRecent(_:)), t)
+        return m
+    }
+
+    // MARK: Actions
+
+    private func entry(_ sender: NSMenuItem) -> (MainWindowController, Entry)? {
+        guard let t = sender.representedObject as? Target, AppController.shared.windows.contains(where: { $0 === t.wc }),
+              !t.wc.session.isLocked, let e = t.wc.session.entry(t.uuid) else { return nil }
+        return (t.wc, e)
+    }
+
+    private func copy(_ value: String, sensitive: Bool, action: String, wc: MainWindowController, uuid: UUID) {
+        guard !value.isEmpty else { NSSound.beep(); return }
+        Clipboard.shared.copy(value, sensitive: sensitive, action: action, excludeFromHistory: wc.session.prefs.bool("ExcludeFromClipboardHistory"))
+        wc.session.noteAccess(uuid)
+    }
+
+    private func front(_ wc: MainWindowController) {
+        NSApp.activate(ignoringOtherApps: true)
+        if wc.window?.isMiniaturized == true { wc.window?.deminiaturize(nil) }
+        wc.window?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func showWindow(_ sender: NSMenuItem) {
+        guard let wc = sender.representedObject as? MainWindowController else { return }
+        front(wc)
+        if wc.session.isLocked { wc.unlockPrompt() }
+    }
+
+    @objc private func toggleLock(_ sender: NSMenuItem) {
+        guard let wc = sender.representedObject as? MainWindowController else { return }
+        if wc.session.isLocked { front(wc); wc.unlockPrompt() } else { wc.session.lock() }
+        refreshIcon()
+    }
+
+    @objc private func closeDatabase(_ sender: NSMenuItem) {
+        guard let wc = sender.representedObject as? MainWindowController else { return }
+        if wc.session.isDirty { front(wc) }
+        wc.window?.performClose(nil)
+    }
+
+    @objc private func clearRecent(_ sender: NSMenuItem) {
+        guard let wc = sender.representedObject as? MainWindowController else { return }
+        wc.session.touchSilently { $0.recentlyUsed = [] }
+    }
+
+    @objc private func selectEntry(_ sender: NSMenuItem) {
+        guard let (wc, e) = entry(sender) else { return }
+        front(wc); wc.reveal(e.uuid)
+    }
+    @objc private func copyPassword(_ sender: NSMenuItem) {
+        guard let (wc, e) = entry(sender) else { return }
+        copy(wc.session.db.resolvedPassword(e), sensitive: true, action: L("Password copied"), wc: wc, uuid: e.uuid)
+    }
+    @objc private func copyUsername(_ sender: NSMenuItem) {
+        guard let (wc, e) = entry(sender) else { return }
+        copy(wc.resolvedForUse(e).username, sensitive: false, action: L("Username copied"), wc: wc, uuid: e.uuid)
+    }
+    @objc private func copyNotes(_ sender: NSMenuItem) {
+        guard let (wc, e) = entry(sender) else { return }
+        copy(wc.resolvedForUse(e).notes, sensitive: false, action: L("Notes copied"), wc: wc, uuid: e.uuid)
+    }
+    @objc private func copyURL(_ sender: NSMenuItem) {
+        guard let (wc, e) = entry(sender) else { return }
+        copy(URLSupport.stripAlt(wc.resolvedForUse(e).url), sensitive: false, action: L("URL copied"), wc: wc, uuid: e.uuid)
+    }
+    @objc private func copyEmail(_ sender: NSMenuItem) {
+        guard let (wc, e) = entry(sender) else { return }
+        copy(wc.resolvedForUse(e).email, sensitive: false, action: L("Email copied"), wc: wc, uuid: e.uuid)
+    }
+    @objc private func autotype(_ sender: NSMenuItem) {
+        guard let (wc, e) = entry(sender) else { return }
+        wc.autotype(e)
+    }
+    private func browse(_ sender: NSMenuItem, alternate: Bool, thenAutotype: Bool) {
+        guard let (wc, e) = entry(sender) else { return }
+        URLSupport.open(wc.resolvedForUse(e).url, alternate: alternate)
+        if thenAutotype {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak wc] in wc?.autotype(e) }
+        } else {
+            if wc.session.prefs.bool("CopyPasswordWhenBrowseToURL") {
+                Clipboard.shared.copy(wc.session.db.resolvedPassword(e), sensitive: true, action: L("Password copied"),
+                                      excludeFromHistory: wc.session.prefs.bool("ExcludeFromClipboardHistory"))
+            }
+            wc.session.noteAccess(e.uuid)
+        }
+    }
+    @objc private func browse(_ sender: NSMenuItem) { browse(sender, alternate: false, thenAutotype: false) }
+    @objc private func browseAlt(_ sender: NSMenuItem) { browse(sender, alternate: true, thenAutotype: false) }
+    @objc private func browseAutotype(_ sender: NSMenuItem) { browse(sender, alternate: false, thenAutotype: true) }
+    @objc private func sendEmail(_ sender: NSMenuItem) {
+        guard let (wc, e) = entry(sender) else { return }
+        let r = wc.resolvedForUse(e)
+        let target = r.email.isEmpty ? r.url : "mailto:" + (r.email.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? r.email)
+        if let u = URL(string: target) { NSWorkspace.shared.open(u); wc.session.noteAccess(e.uuid) }
+    }
+    @objc private func runCommand(_ sender: NSMenuItem) {
+        guard let (wc, e) = entry(sender) else { return }
+        RunCommand.run(entry: e, session: wc.session, window: wc.window, autotype: { [weak wc] in wc?.autotype(e) })
+    }
+    @objc private func deleteRecent(_ sender: NSMenuItem) {
+        guard let (wc, e) = entry(sender) else { return }
+        wc.session.touchSilently { $0.recentlyUsed.removeAll { $0 == e.uuid } }
+    }
+
+    @objc private func openOther() { NSApp.activate(ignoringOtherApps: true); AppController.shared.openDocument(nil) }
+    @objc private func clearClipboard() { Clipboard.shared.clear() }
+    @objc private func showOptions() {
+        NSApp.activate(ignoringOtherApps: true)
+        let s = windows.first(where: { $0.window?.isKeyWindow == true })?.session ?? windows.first?.session
+        OptionsWindow.show(session: s)
+    }
+    @objc private func showAbout() { NSApp.activate(ignoringOtherApps: true); AboutPanel.show() }
+    @objc private func quit() { NSApp.terminate(nil) }
+}

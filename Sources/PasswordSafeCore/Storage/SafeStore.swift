@@ -1,0 +1,548 @@
+// Crash-safe persistence for .psafe3 files.
+//
+// A save never modifies the existing database in place:
+//   1. check the file on disk is still the one we loaded (no lost updates)
+//   2. serialise, then decrypt that buffer and compare every field
+//   3. write a temp file in the same directory, F_FULLFSYNC it
+//   4. read the temp file back from disk and verify it decrypts identically
+//   5. copy the current database to a timestamped .ibak backup (fsynced)
+//   6. rename(2) the temp file over the database (atomic on APFS/HFS+)
+//   7. fsync the directory
+// A crash or error at any point leaves either the old file or the new,
+// fully verified file, plus the backup.
+
+import Darwin
+import Foundation
+import CryptoKit
+
+public struct FileSignature: Equatable, Sendable {
+    public var size: Int
+    public var modified: Date
+    public var sha256: [UInt8]
+
+    public init(data: Data, modified: Date) {
+        size = data.count; self.modified = modified; sha256 = Array(SHA256.hash(data: data))
+    }
+
+    public static func of(_ url: URL) -> FileSignature? {
+        guard let data = try? Data(contentsOf: url),
+              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let m = attrs[.modificationDate] as? Date else { return nil }
+        return FileSignature(data: data, modified: m)
+    }
+
+    /// Content equality is what matters; mtime alone can be touched by sync tools.
+    public func sameContent(as o: FileSignature) -> Bool { size == o.size && sha256 == o.sha256 }
+}
+
+/// Two independent layers of backups are taken before every save:
+///
+/// 1. *Intermediate backups* (.ibak): upstream's user-configurable scheme
+///    (Options › Backups): prefix, suffix none/timestamp/incremented, max
+///    count and directory.
+/// 2. *Safety archive*: always on, not affected by the options above. One
+///    copy before each save, deduplicated by content and pruned by a tiered
+///    rule (the most recent N saves, plus the newest copy of each of the last D
+///    days, plus the oldest copy ever made). Frequent saves can't rotate
+///    older generations out.
+public struct BackupPolicy: Sendable, Equatable {
+    public enum Suffix: Int, Sendable, CaseIterable { case none = 0, dateTime = 1, incremented = 2 }
+
+    /// Upstream BackupBeforeEverySave.
+    public var enabled: Bool
+    /// Upstream BackupDir. nil = next to the database (upstream's default).
+    public var directory: URL?
+    /// Upstream BackupPrefixValue. nil/empty = the database's file name.
+    public var prefix: String?
+    public var suffix: Suffix
+    /// Upstream BackupMaxIncremented (also applied to timestamped backups).
+    public var maxBackups: Int
+
+    /// Safety archive location. nil disables it (tests only).
+    public var safetyArchive: URL?
+    public var safetyKeepRecent: Int
+    public var safetyKeepDays: Int
+
+    public init(enabled: Bool = true, directory: URL? = nil, prefix: String? = nil, suffix: Suffix = .incremented,
+                maxBackups: Int = 3, safetyArchive: URL? = BackupPolicy.defaultSafetyArchive,
+                safetyKeepRecent: Int = 10, safetyKeepDays: Int = 60) {
+        self.enabled = enabled; self.directory = directory; self.prefix = prefix; self.suffix = suffix
+        self.maxBackups = maxBackups; self.safetyArchive = safetyArchive
+        self.safetyKeepRecent = safetyKeepRecent; self.safetyKeepDays = safetyKeepDays
+    }
+
+    /// Timestamped backups in `directory`, keeping `maxBackups`.
+    public init(directory: URL?, maxBackups: Int, enabled: Bool = true) {
+        self.init(enabled: enabled, directory: directory, suffix: .dateTime, maxBackups: maxBackups)
+    }
+
+    public static var defaultSafetyArchive: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Password Safe", isDirectory: true)
+            .appendingPathComponent("Safety Archive", isDirectory: true)
+    }
+}
+
+public struct BackupInfo: Identifiable, Hashable, Sendable {
+    public var url: URL
+    public var date: Date
+    public var size: Int
+    public var id: URL { url }
+}
+
+/// An open database file: owns the lock and the passphrase for re-saving.
+public final class DatabaseDocument: @unchecked Sendable {
+    public private(set) var url: URL
+    public private(set) var readOnly: Bool
+    public private(set) var signature: FileSignature?
+    private var passphrase: String
+    private var lock: LockFile?
+    private let queue = DispatchQueue(label: "pwsafe.store")
+
+    public var backupPolicy = BackupPolicy()
+
+    // MARK: Open / create
+
+    /// Opens and decrypts `url`. Read-write opens take the upstream-compatible
+    /// .plk lock; if another process holds it, `PWSError.locked` is thrown.
+    public static func open(url: URL, passphrase: String, readOnly: Bool = false, ignoreLock: Bool = false,
+                            backupPolicy: BackupPolicy = BackupPolicy()) throws -> (DatabaseDocument, PasswordDatabase) {
+        let url = canonical(url)
+        let data: Data
+        do { data = try Data(contentsOf: url) } catch { throw PWSError.io("Couldn't read \(url.lastPathComponent): \(error.localizedDescription)") }
+        let file = try PWSV3File.read(data, passphrase: passphrase)
+        let modified = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? Date()
+        let doc = DatabaseDocument(url: url, passphrase: passphrase, readOnly: readOnly)
+        doc.backupPolicy = backupPolicy
+        doc.signature = FileSignature(data: data, modified: modified)
+        if !readOnly {
+            doc.lock = try LockFile.acquire(for: url, force: ignoreLock)
+        }
+        return (doc, PasswordDatabase(file: file))
+    }
+
+    /// Creates a new database file. Fails if `url` already exists unless `overwrite`.
+    public static func create(url: URL, passphrase: String, database: PasswordDatabase, overwrite: Bool = false, backupPolicy: BackupPolicy = BackupPolicy()) throws -> DatabaseDocument {
+        let url = canonical(url)
+        if FileManager.default.fileExists(atPath: url.path) && !overwrite {
+            throw PWSError.io("\(url.lastPathComponent) already exists.")
+        }
+        let doc = DatabaseDocument(url: url, passphrase: passphrase, readOnly: false)
+        doc.backupPolicy = backupPolicy
+        if FileManager.default.fileExists(atPath: url.path) {
+            doc.signature = FileSignature.of(url)
+        }
+        doc.lock = try LockFile.acquire(for: url, force: false)
+        try doc.save(database, force: overwrite)
+        return doc
+    }
+
+    /// realpath(3) of the file (or of its directory if it doesn't exist yet), so
+    /// the same database always maps to the same lock, backups and archive folder.
+    static func canonical(_ url: URL) -> URL {
+        func real(_ p: String) -> String? {
+            guard let r = realpath(p, nil) else { return nil }
+            defer { free(r) }
+            return String(cString: r)
+        }
+        if let r = real(url.path) { return URL(fileURLWithPath: r) }
+        if let d = real(url.deletingLastPathComponent().path) {
+            return URL(fileURLWithPath: d).appendingPathComponent(url.lastPathComponent)
+        }
+        return url.standardizedFileURL
+    }
+
+    private init(url: URL, passphrase: String, readOnly: Bool) {
+        self.url = url; self.passphrase = passphrase; self.readOnly = readOnly
+    }
+
+    deinit { lock?.release() }
+
+    public func close() { lock?.release(); lock = nil }
+
+    public func verifyPassphrase(_ p: String) -> Bool { p == passphrase }
+
+    public func changePassphrase(_ p: String) { passphrase = p }
+
+    /// True if the file on disk no longer matches what was loaded/saved.
+    public func changedOnDisk() -> Bool {
+        guard let sig = signature else { return FileManager.default.fileExists(atPath: url.path) }
+        guard let now = FileSignature.of(url) else { return true }
+        return !now.sameContent(as: sig)
+    }
+
+    // MARK: Save
+
+    /// Saves safely (see file comment). `force` skips the changed-on-disk check.
+    @discardableResult
+    public func save(_ db: PasswordDatabase, force: Bool = false) throws -> URL? {
+        try queue.sync {
+            guard !readOnly else { throw PWSError.io("The database is open read-only.") }
+            if !force && changedOnDisk() { throw PWSError.fileChangedOnDisk }
+
+            let file = db.fileForSaving()
+            let data = try file.write(passphrase: passphrase)
+            try Self.verify(data, matches: file, passphrase: passphrase)
+
+            let dir = url.deletingLastPathComponent()
+            let tmp = dir.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString.prefix(8)).tmp")
+            var mode: mode_t = 0o600
+            var st = stat()
+            if stat(url.path, &st) == 0 { mode = st.st_mode & 0o7777 }
+
+            try Self.writeDurably(data, to: tmp, mode: mode)
+            do {
+                guard let back = try? Data(contentsOf: tmp), back == data else {
+                    throw PWSError.verificationFailed("temp file read back differently from what was written")
+                }
+                try Self.verify(back, matches: file, passphrase: passphrase)
+
+                let backupURL = try backUpCurrentFile()
+
+                guard rename(tmp.path, url.path) == 0 else {
+                    throw PWSError.io("Couldn't replace the database: \(String(cString: strerror(errno)))")
+                }
+                Self.fsyncDirectory(dir)
+                let modified = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? Date()
+                signature = FileSignature(data: data, modified: modified)
+                return backupURL
+            } catch {
+                unlink(tmp.path)
+                throw error
+            }
+        }
+    }
+
+    /// Saves to a new location, which becomes this document's file.
+    public func saveAs(_ db: PasswordDatabase, to newURL: URL) throws {
+        let newURL = Self.canonical(newURL)
+        let newLock = try LockFile.acquire(for: newURL, force: false)
+        let oldURL = url, oldSig = signature, oldLock = lock, oldRO = readOnly
+        url = newURL; signature = FileSignature.of(newURL); lock = newLock; readOnly = false
+        do {
+            try save(db, force: true)
+            oldLock?.release()
+        } catch {
+            newLock.release()
+            url = oldURL; signature = oldSig; lock = oldLock; readOnly = oldRO
+            throw error
+        }
+    }
+
+    /// Writes a copy elsewhere (Export / Save a copy) without switching files.
+    public func writeCopy(_ db: PasswordDatabase, to dest: URL, passphrase p: String? = nil) throws {
+        let file = db.fileForSaving()
+        let pass = p ?? passphrase
+        let data = try file.write(passphrase: pass)
+        try Self.verify(data, matches: file, passphrase: pass)
+        let tmp = dest.deletingLastPathComponent().appendingPathComponent(".\(dest.lastPathComponent).\(UUID().uuidString.prefix(8)).tmp")
+        try Self.writeDurably(data, to: tmp, mode: 0o600)
+        guard rename(tmp.path, dest.path) == 0 else { unlink(tmp.path); throw PWSError.io(String(cString: strerror(errno))) }
+        Self.fsyncDirectory(dest.deletingLastPathComponent())
+    }
+
+    static func verify(_ data: Data, matches file: PWSV3File, passphrase: String) throws(PWSError) {
+        let back: PWSV3File
+        do { back = try PWSV3File.read(data, passphrase: passphrase) } catch {
+            throw .verificationFailed("couldn't decrypt: \(error.localizedDescription)")
+        }
+        let expected = file.normalisedForWriting()
+        guard back.header == expected.header else { throw .verificationFailed("header mismatch") }
+        guard back.records == expected.records else { throw .verificationFailed("record mismatch") }
+    }
+
+    static func writeDurably(_ data: Data, to url: URL, mode: mode_t) throws {
+        let fd = Darwin.open(url.path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, mode)
+        guard fd >= 0 else { throw PWSError.io("Couldn't create \(url.lastPathComponent): \(String(cString: strerror(errno)))") }
+        var ok = true
+        data.withUnsafeBytes { buf in
+            var off = 0
+            while off < buf.count {
+                let n = Darwin.write(fd, buf.baseAddress! + off, buf.count - off)
+                if n <= 0 { if errno == EINTR { continue }; ok = false; break }
+                off += n
+            }
+        }
+        // F_FULLFSYNC flushes the drive's cache too; fall back to fsync.
+        if ok && fcntl(fd, F_FULLFSYNC) != 0 && fsync(fd) != 0 { ok = false }
+        let err = errno
+        Darwin.close(fd)
+        if !ok { unlink(url.path); throw PWSError.io("Couldn't write \(url.lastPathComponent): \(String(cString: strerror(err)))") }
+    }
+
+    static func fsyncDirectory(_ dir: URL) {
+        let fd = Darwin.open(dir.path, O_RDONLY)
+        if fd >= 0 { _ = fcntl(fd, F_FULLFSYNC); Darwin.close(fd) }
+    }
+
+    // MARK: Backups
+
+    var backupDirectory: URL { backupPolicy.directory ?? url.deletingLastPathComponent() }
+
+    var backupStem: String {
+        if let p = backupPolicy.prefix, !p.isEmpty { return p }
+        return url.deletingPathExtension().lastPathComponent
+    }
+
+    static func timestamp(_ d: Date = Date()) -> String {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX"); fmt.dateFormat = "yyyyMMdd_HHmmss"
+        return fmt.string(from: d)
+    }
+
+    /// Takes both backup layers of the file currently on disk. Returns the
+    /// intermediate backup's URL (or the safety copy's if intermediates are off).
+    /// Failure to back up aborts the save: the database is never replaced
+    /// without its previous version being safely copied first.
+    func backUpCurrentFile() throws -> URL? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let current: Data
+        do { current = try Data(contentsOf: url) } catch {
+            throw PWSError.io("Couldn't read the database to back it up: \(error.localizedDescription)")
+        }
+        let safety = try archiveSafetyCopy(current)
+        var ibak: URL? = nil
+        if backupPolicy.enabled { ibak = try makeIntermediateBackup(current) }
+        return ibak ?? safety
+    }
+
+    /// Upstream BackupCurFile naming: `<prefix>.ibak`, `<prefix>_YYYYMMDD_HHMMSS.ibak`
+    /// or `<prefix>_NNN.ibak` (rotating, switching to timestamps after 999).
+    func makeIntermediateBackup(_ current: Data) throws -> URL {
+        let dir = backupDirectory
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let fm = FileManager.default
+        var dest: URL
+        switch backupPolicy.suffix {
+        case .none:
+            dest = dir.appendingPathComponent("\(backupStem).ibak")
+        case .dateTime:
+            dest = dir.appendingPathComponent("\(backupStem)_\(Self.timestamp()).ibak")
+            var n = 1
+            while fm.fileExists(atPath: dest.path) { dest = dir.appendingPathComponent("\(backupStem)_\(Self.timestamp())-\(n).ibak"); n += 1 }
+        case .incremented:
+            let nums = incrementedBackupNumbers()
+            let next = (nums.last ?? 0) + 1
+            if next > 999 {
+                dest = dir.appendingPathComponent("\(backupStem)_\(Self.timestamp()).ibak")
+            } else {
+                dest = dir.appendingPathComponent(String(format: "%@_%03d.ibak", backupStem, next))
+            }
+        }
+        // Write beside the destination, then rename, so an existing backup
+        // (suffix .none) is only replaced by a complete one.
+        let tmp = dir.appendingPathComponent(".\(dest.lastPathComponent).\(UUID().uuidString.prefix(8)).tmp")
+        try Self.writeDurably(current, to: tmp, mode: 0o600)
+        guard rename(tmp.path, dest.path) == 0 else { unlink(tmp.path); throw PWSError.io("Couldn't write backup: \(String(cString: strerror(errno)))") }
+        Self.fsyncDirectory(dir)
+        pruneIntermediateBackups()
+        return dest
+    }
+
+    func incrementedBackupNumbers() -> [Int] {
+        let items = (try? FileManager.default.contentsOfDirectory(atPath: backupDirectory.path)) ?? []
+        let pre = backupStem + "_"
+        return items.compactMap { name -> Int? in
+            guard name.hasPrefix(pre), name.hasSuffix(".ibak") else { return nil }
+            let mid = name.dropFirst(pre.count).dropLast(5)
+            return mid.count == 3 && mid.allSatisfy(\.isNumber) ? Int(mid) : nil
+        }.sorted()
+    }
+
+    func pruneIntermediateBackups() {
+        let maxN = max(1, min(backupPolicy.maxBackups, 998))
+        switch backupPolicy.suffix {
+        case .none: return
+        case .incremented:
+            let nums = incrementedBackupNumbers()
+            for n in nums.dropLast(maxN) {
+                unlink(backupDirectory.appendingPathComponent(String(format: "%@_%03d.ibak", backupStem, n)).path)
+            }
+        case .dateTime:
+            let stamped = backups().filter { b in
+                let mid = b.url.deletingPathExtension().lastPathComponent.dropFirst(backupStem.count + 1)
+                return mid.count >= 15 && mid.prefix(8).allSatisfy(\.isNumber)
+            }
+            for b in stamped.dropFirst(maxN) { try? FileManager.default.removeItem(at: b.url) }
+        }
+    }
+
+    // MARK: Safety archive
+
+    /// Per-database folder: `<stem>-<first 8 hex of SHA-256 of the canonical path>`.
+    var safetyFolder: URL? {
+        guard let root = backupPolicy.safetyArchive else { return nil }
+        let stem = url.deletingPathExtension().lastPathComponent
+        let key = Array(SHA256.hash(data: Data(url.path.utf8))).prefix(4).map { String(format: "%02x", $0) }.joined()
+        return root.appendingPathComponent("\(stem)-\(key)", isDirectory: true)
+    }
+
+    func archiveSafetyCopy(_ current: Data) throws -> URL? {
+        guard let dir = safetyFolder else { return nil }
+        let fm = FileManager.default
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let existing = Self.listBackups(in: dir, matching: { $0.hasSuffix(".psafe3") })
+        // Skip if identical to the most recent copy.
+        if let last = existing.first, let d = try? Data(contentsOf: last.url), d == current { return last.url }
+        let stem = url.deletingPathExtension().lastPathComponent
+        var dest = dir.appendingPathComponent("\(stem)_\(Self.timestamp()).psafe3")
+        var n = 1
+        while fm.fileExists(atPath: dest.path) { dest = dir.appendingPathComponent("\(stem)_\(Self.timestamp())-\(n).psafe3"); n += 1 }
+        let tmp = dir.appendingPathComponent(".\(dest.lastPathComponent).tmp")
+        try Self.writeDurably(current, to: tmp, mode: 0o600)
+        guard rename(tmp.path, dest.path) == 0 else { unlink(tmp.path); throw PWSError.io("Couldn't write safety backup: \(String(cString: strerror(errno)))") }
+        Self.fsyncDirectory(dir)
+        pruneSafetyArchive(dir)
+        return dest
+    }
+
+    /// Keep: the newest `safetyKeepRecent`; the newest per calendar day for the
+    /// last `safetyKeepDays` days; and the oldest copy ever made.
+    func pruneSafetyArchive(_ dir: URL, now: Date = Date()) {
+        let all = Self.listBackups(in: dir, matching: { $0.hasSuffix(".psafe3") }) // newest first
+        guard all.count > backupPolicy.safetyKeepRecent else { return }
+        var keep = Set(all.prefix(backupPolicy.safetyKeepRecent).map(\.url))
+        if let oldest = all.last { keep.insert(oldest.url) }
+        let cal = Calendar.current
+        let cutoff = cal.date(byAdding: .day, value: -backupPolicy.safetyKeepDays, to: now) ?? now
+        var seenDays = Set<DateComponents>()
+        for b in all where b.date >= cutoff {
+            let day = cal.dateComponents([.year, .month, .day], from: b.date)
+            if seenDays.insert(day).inserted { keep.insert(b.url) }
+        }
+        for b in all where !keep.contains(b.url) { try? FileManager.default.removeItem(at: b.url) }
+    }
+
+    /// Safety-archive copies for this database, newest first.
+    public func safetyBackups() -> [BackupInfo] {
+        guard let dir = safetyFolder else { return [] }
+        return Self.listBackups(in: dir, matching: { $0.hasSuffix(".psafe3") })
+    }
+
+    /// Intermediate (.ibak) backups for this database, newest first.
+    public func backups() -> [BackupInfo] {
+        let stem = backupStem
+        return Self.listBackups(in: backupDirectory, matching: { $0.hasSuffix(".ibak") && ($0 == "\(stem).ibak" || $0.hasPrefix(stem + "_")) })
+    }
+
+    public static func backups(for db: URL, in dir: URL) -> [BackupInfo] {
+        let stem = db.deletingPathExtension().lastPathComponent
+        return listBackups(in: dir, matching: { $0.hasSuffix(".ibak") && $0.hasPrefix(stem + "_") })
+    }
+
+    static func listBackups(in dir: URL, matching: (String) -> Bool) -> [BackupInfo] {
+        let items = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey])) ?? []
+        return items.filter { !$0.lastPathComponent.hasPrefix(".") && matching($0.lastPathComponent) }
+            .map { u in
+                let v = try? u.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+                return BackupInfo(url: u, date: v?.contentModificationDate ?? .distantPast, size: v?.fileSize ?? 0)
+            }
+            .sorted { ($0.date, $0.url.lastPathComponent) > ($1.date, $1.url.lastPathComponent) }
+    }
+
+    /// Restores a backup: the current file is itself backed up first, then the
+    /// backup's bytes replace it through the same atomic path. The backup must
+    /// decrypt with `passphrase` (which becomes this document's passphrase).
+    public func restore(_ backup: URL, passphrase p: String) throws -> PasswordDatabase {
+        let data = try Data(contentsOf: backup)
+        let file = try PWSV3File.read(data, passphrase: p)
+        let db = PasswordDatabase(file: file)
+        try queue.sync {
+            let dir = url.deletingLastPathComponent()
+            let tmp = dir.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString.prefix(8)).tmp")
+            try Self.writeDurably(data, to: tmp, mode: 0o600)
+            do {
+                _ = try backUpCurrentFile()
+                guard rename(tmp.path, url.path) == 0 else { throw PWSError.io(String(cString: strerror(errno))) }
+            } catch { unlink(tmp.path); throw error }
+            Self.fsyncDirectory(dir)
+            signature = FileSignature.of(url)
+            passphrase = p
+        }
+        return db
+    }
+}
+
+extension PWSV3File {
+    /// What `write` actually emits, field for field: the version first (upgraded
+    /// to the current format unless newer), and UUID first in each record.
+    func normalisedForWriting() -> PWSV3File {
+        var ver = RawField(type: HeaderFieldType.version, data: Data([UInt8(PWSV3File.formatVersion & 0xff), UInt8(PWSV3File.formatVersion >> 8)]))
+        if let e = header.first(where: { $0.type == HeaderFieldType.version }), e.data.count == 2,
+           UInt16(e.data[e.data.startIndex]) | UInt16(e.data[e.data.startIndex + 1]) << 8 > PWSV3File.formatVersion { ver = e }
+        let h = [ver] + header.filter { $0.type != HeaderFieldType.version && $0.type != HeaderFieldType.end }
+        let r = records.map { rec in rec.filter { $0.type == FieldType.uuid } + rec.filter { $0.type != FieldType.uuid && $0.type != 0xff } }
+        return PWSV3File(header: h, records: r, iterations: max(iterations, PWSV3File.minIterations))
+    }
+}
+
+// MARK: - Lock file (upstream compatible: foo.psafe3 -> foo.plk, "user@host:pid" in wchar_t)
+
+final class LockFile: @unchecked Sendable {
+    let url: URL
+    private var held = true
+
+    static func lockURL(for db: URL) -> URL {
+        if db.pathExtension.lowercased() == "cfg" { return db.appendingPathExtension("plk") }
+        return db.deletingPathExtension().appendingPathExtension("plk")
+    }
+
+    static func acquire(for db: URL, force: Bool) throws -> LockFile {
+        let lu = lockURL(for: db)
+        let info = "\(NSUserName())@\(systemHostName()):\(getpid())"
+        // wchar_t is 4 bytes (UTF-32LE) on macOS, as upstream writes it.
+        let payload = info.unicodeScalars.flatMap { s -> [UInt8] in
+            let v = s.value; return [UInt8(v & 0xff), UInt8((v >> 8) & 0xff), UInt8((v >> 16) & 0xff), UInt8(v >> 24)]
+        }
+        for attempt in 0..<2 {
+            let fd = Darwin.open(lu.path, O_CREAT | O_EXCL | O_WRONLY, 0o600)
+            if fd >= 0 {
+                _ = payload.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+                Darwin.close(fd)
+                return LockFile(url: lu)
+            }
+            guard errno == EEXIST, attempt == 0 else { break }
+            let holder = readHolder(lu)
+            if force || isStale(holder) {
+                unlink(lu.path)
+                continue
+            }
+            throw PWSError.locked(by: holder ?? "another process")
+        }
+        throw PWSError.io("Couldn't create lock file \(lu.lastPathComponent): \(String(cString: strerror(errno)))")
+    }
+
+    static func readHolder(_ lu: URL) -> String? {
+        guard let d = try? Data(contentsOf: lu), !d.isEmpty else { return nil }
+        if d.count % 4 == 0 {
+            let b = Array(d)
+            var s = String.UnicodeScalarView()
+            for i in stride(from: 0, to: b.count, by: 4) {
+                if let u = Unicode.Scalar(UInt32(b[i]) | UInt32(b[i+1]) << 8 | UInt32(b[i+2]) << 16 | UInt32(b[i+3]) << 24) { s.append(u) }
+            }
+            let str = String(s)
+            if str.contains("@") { return str }
+        }
+        if let s = String(data: d, encoding: .utf16LittleEndian), s.contains("@") { return s } // Windows
+        return String(data: d, encoding: .utf8)
+    }
+
+    /// A lock held by a dead process on this host can be safely broken.
+    static func isStale(_ holder: String?) -> Bool {
+        guard let h = holder, let at = h.firstIndex(of: "@"), let colon = h.lastIndex(of: ":") , at < colon else { return false }
+        let host = String(h[h.index(after: at)..<colon])
+        guard host == systemHostName(), let pid = pid_t(h[h.index(after: colon)...]) else { return false }
+        if pid == getpid() { return false }
+        return kill(pid, 0) != 0 && errno == ESRCH
+    }
+
+    private init(url: URL) { self.url = url }
+
+    func release() {
+        guard held else { return }
+        held = false
+        unlink(url.path)
+    }
+
+    deinit { release() }
+}

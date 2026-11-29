@@ -1,0 +1,68 @@
+{
+  "header": {
+    "dbName": "Oracle self-test ✓",
+    "dbDescription": "Line one\nLine two with \"quotes\" and a \\ backslash",
+    "emptyGroups": ["Empty.Group", "Ωmega"]
+  },
+  "entries": [
+    {
+      "uuid": "0123456789abcdef0123456789abcdef",
+      "group": "Work.Email",
+      "title": "Ünïcödé 日本語 🔑",
+      "user": "ben@example.com",
+      "password": "p\"ass\\word\t✓",
+      "notes": "first line\nsecond line\r\nthird \"quoted\" line\n",
+      "url": "https://example.com/login?a=1&b=2",
+      "email": "ben@example.com",
+      "autotype": "\\u\\t\\p\\n",
+      "runCommand": "open \"$url\"",
+      "symbols": "!@#",
+      "pwHistory": "1030263e8ae800004old163e8b0f00004old2",
+      "pwPolicy": "f00000c001001001001",
+      "ctime": 1700000000,
+      "pmtime": 1700000100,
+      "atime": 1700000200,
+      "xtime": 1800000000,
+      "rmtime": 1700000300,
+      "xtimeInt": 90,
+      "protected": true,
+      "dca": 2,
+      "shiftDca": 5
+    },
+    {
+      "uuid": "11111111111111111111111111111111",
+      "title": "Empty fields",
+      "password": "x",
+      "group": "",
+      "user": "",
+      "notes": ""
+    },
+    {
+      "uuid": "22222222222222222222222222222222",
+      "title": "Alias of unicode",
+      "user": "alias-user",
+      "entryType": "alias",
+      "baseUUID": "0123456789abcdef0123456789abcdef"
+    },
+    {
+      "uuid": "33333333333333333333333333333333",
+      "title": "Shortcut to TOTP",
+      "entryType": "shortcut",
+      "baseUUID": "44444444444444444444444444444444"
+    },
+    {
+      "uuid": "44444444444444444444444444444444",
+      "group": "2FA",
+      "title": "TOTP RFC 6238",
+      "user": "totp",
+      "password": "totp-pw",
+      "twoFactorKey": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+      "totpLength": 8,
+      "totpTimeStep": 30
+    },
+    {
+      "title": "No uuid given",
+      "password": "generated-uuid"
+    }
+  ]
+}

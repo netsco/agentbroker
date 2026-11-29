@@ -1,0 +1,222 @@
+import AppKit
+import UniformTypeIdentifiers
+import PasswordSafeCore
+
+extension UTType {
+    static let passwordSafeDB = UTType(exportedAs: "org.pwsafe.psafe3", conformingTo: .data)
+}
+
+@main
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    static func main() {
+        let app = NSApplication.shared
+        let d = AppDelegate()
+        app.delegate = d
+        app.run()
+    }
+
+    func applicationWillFinishLaunching(_ n: Notification) {
+        NSApp.mainMenu = MainMenu.build()
+    }
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        AppController.shared.start()
+    }
+
+    func application(_ sender: NSApplication, open urls: [URL]) {
+        for u in urls { AppController.shared.open(url: u) }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !AppPrefs.shared.bool("UseSystemTray") // keep running in the menu bar if the tray icon is on
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        for wc in AppController.shared.windows where !wc.confirmClose() { return .terminateCancel }
+        return .terminateNow
+    }
+
+    func applicationWillTerminate(_ n: Notification) {
+        AgentBridge.shared.stop()
+        if AppPrefs.shared.bool("ClearClipboardOnExit") { Clipboard.shared.clearIfOurs() }
+        for wc in AppController.shared.windows { TreeDisplayStatus.store(from: wc); wc.session.close() }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { AppController.shared.showStartWindowOrFront() }
+        return true
+    }
+}
+
+/// App-wide coordination: open/new flows, window list, locking triggers, menu bar extra.
+@MainActor
+final class AppController: NSObject {
+    static let shared = AppController()
+    private(set) var windows: [MainWindowController] = []
+    private var idleTimer: Timer?
+
+    func start() {
+        LockTriggers.shared.install()
+        AgentBridge.shared.startIfEnabled()
+        StatusItemController.shared.update()
+        if let db = LaunchOptions.databaseArgument { open(url: db); return }
+        if LaunchOptions.startClosed { return }
+        showStartWindowOrFront()
+    }
+
+    func showStartWindowOrFront() {
+        if let w = windows.first?.window { w.makeKeyAndOrderFront(nil); return }
+        if let last = RecentDatabases.shared.urls.first, FileManager.default.fileExists(atPath: last.path) {
+            open(url: last)
+        } else {
+            StartPanel.show()
+        }
+    }
+
+    // MARK: Open / New
+
+    @objc func openDocument(_ sender: Any?) {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.passwordSafeDB, .data]
+        p.allowsMultipleSelection = false
+        p.message = L("Open Password Database")
+        guard p.runModal() == .OK, let u = p.url else { return }
+        open(url: u)
+    }
+
+    func open(url: URL, readOnly: Bool? = nil) {
+        if let existing = windows.first(where: { $0.session.url?.standardizedFileURL.path == url.standardizedFileURL.path }) {
+            existing.window?.makeKeyAndOrderFront(nil); return
+        }
+        StartPanel.close()
+        let ro = readOnly ?? (AppPrefs.shared.bool("DefaultOpenRO") || LaunchOptions.readOnly)
+        MasterPasswordPanel.presentModal(mode: .open(url: url, readOnly: ro)) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .ok(let pass, let readOnly): self.finishOpen(url: url, passphrase: pass, readOnly: readOnly)
+            case .newDatabase: self.newDocument(nil)
+            case .openOther: self.openDocument(nil)
+            default: if self.windows.isEmpty { StartPanel.show() }
+            }
+        }
+    }
+
+    private func finishOpen(url: URL, passphrase: String, readOnly: Bool, ignoreLock: Bool = false) {
+        do {
+            let (doc, db) = try DatabaseDocument.open(url: url, passphrase: passphrase, readOnly: readOnly, ignoreLock: ignoreLock,
+                                                      backupPolicy: AppPrefs.shared.backupPolicy)
+            let s = DatabaseSession(document: doc, db: db)
+            RecentDatabases.shared.add(url)
+            addWindow(for: s)
+            ExpiryWarning.checkOnOpen(session: s)
+            AutoFillManager.shared.sessionUpdated(s)
+        } catch PWSError.locked(let by) {
+            let a = NSAlert()
+            a.messageText = String(format: L("The database %@ is in use by %@."), url.lastPathComponent, by)
+            a.informativeText = L("Open it read-only, or override the lock if you're sure it isn't open elsewhere.")
+            a.addButton(withTitle: L("Open Read-Only")); a.addButton(withTitle: L("Override Lock")); a.addButton(withTitle: L("Cancel"))
+            switch a.runModal() {
+            case .alertFirstButtonReturn: finishOpen(url: url, passphrase: passphrase, readOnly: true)
+            case .alertSecondButtonReturn: finishOpen(url: url, passphrase: passphrase, readOnly: false, ignoreLock: true)
+            default: break
+            }
+        } catch PWSError.wrongPassphrase {
+            Alerts.error(L("Incorrect master password"))
+            open(url: url, readOnly: readOnly)
+        } catch PWSError.integrityCheckFailed {
+            let a = NSAlert()
+            a.messageText = L("The database failed its integrity check.")
+            a.informativeText = L("The file may have been damaged or tampered with. You can restore an earlier version from the automatic backups.")
+            a.addButton(withTitle: L("Show Backups…")); a.addButton(withTitle: L("Cancel"))
+            if a.runModal() == .alertFirstButtonReturn { BackupsPanel.presentStandalone(for: url) }
+        } catch {
+            Alerts.error(L("Could not load database"), info: error.localizedDescription)
+            if windows.isEmpty { StartPanel.show() }
+        }
+    }
+
+    @objc func newDocument(_ sender: Any?) {
+        StartPanel.close()
+        let p = NSSavePanel()
+        p.allowedContentTypes = [.passwordSafeDB]
+        p.nameFieldStringValue = "pwsafe.psafe3"
+        p.message = L("Please choose a name for the new database")
+        guard p.runModal() == .OK, let url = p.url else { if windows.isEmpty { StartPanel.show() }; return }
+        MasterPasswordPanel.presentModal(mode: .create(url: url)) { [weak self] r in
+            guard let self, case .ok(let pass, _) = r else { if self?.windows.isEmpty ?? false { StartPanel.show() }; return }
+            do {
+                let db = PasswordDatabase()
+                let doc = try DatabaseDocument.create(url: url, passphrase: pass, database: db, overwrite: true,
+                                                      backupPolicy: AppPrefs.shared.backupPolicy)
+                let (_, saved) = (doc, try PWSV3File.read(Data(contentsOf: doc.url), passphrase: pass))
+                RecentDatabases.shared.add(url)
+                self.addWindow(for: DatabaseSession(document: doc, db: PasswordDatabase(file: saved)))
+            } catch {
+                Alerts.error(L("Couldn't create the database"), info: error.localizedDescription)
+            }
+        }
+    }
+
+    func addWindow(for s: DatabaseSession) {
+        let wc = MainWindowController(session: s)
+        windows.append(wc)
+        wc.showWindow(nil)
+        if AppPrefs.shared.bool("FindToolBarActive") { wc.findBar.show() }
+        StatusItemController.shared.update()
+    }
+
+    func windowClosed(_ wc: MainWindowController) {
+        windows.removeAll { $0 === wc }
+        StatusItemController.shared.update()
+    }
+
+    // MARK: Locking
+
+    func lockAll() { for wc in windows { wc.session.lock() }; StatusItemController.shared.update() }
+
+    @objc func clearRecent(_ sender: Any?) { RecentDatabases.shared.clear() }
+    @objc func openRecent(_ sender: NSMenuItem) { if let u = sender.representedObject as? URL { open(url: u) } }
+    @objc func generatePassword(_ sender: Any?) { GeneratorWindow.show(session: (NSApp.keyWindow?.windowController as? MainWindowController)?.session) }
+    @objc func showOptionsNoDB(_ sender: Any?) { OptionsWindow.show(session: (NSApp.keyWindow?.windowController as? MainWindowController)?.session ?? windows.first?.session) }
+    @objc func showHelp(_ sender: Any?) { HelpSupport.open() }
+    @objc func visitWebsite(_ sender: Any?) { NSWorkspace.shared.open(URL(string: "https://pwsafe.org")!) }
+    @objc func showAbout(_ sender: Any?) { AboutPanel.show() }
+}
+
+/// Idle timeout, screen lock, sleep (Windows Security options).
+@MainActor
+final class LockTriggers {
+    static let shared = LockTriggers()
+    private var timer: Timer?
+    private var lastActivity = Date()
+    private var monitor: Any?
+
+    func install() {
+        let dnc = DistributedNotificationCenter.default()
+        dnc.addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { if AppPrefs.shared.bool("LockOnWindowLock") { AppController.shared.lockAll() } }
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { if AppPrefs.shared.bool("LockOnWindowLock") { AppController.shared.lockAll() } }
+        }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel, .mouseMoved]) { [weak self] e in
+            self?.lastActivity = Date(); return e
+        }
+        timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+    }
+
+    private func tick() {
+        // System-wide idle time, so the database locks even while another app is in use.
+        let sysIdle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        let idle = sysIdle
+        for wc in AppController.shared.windows where !wc.session.isLocked {
+            let p = wc.session.prefs
+            if p.bool("LockDBOnIdleTimeout"), idle >= Double(p.int("IdleTimeout") * 60) {
+                wc.session.lock(); StatusItemController.shared.update()
+            }
+        }
+    }
+}

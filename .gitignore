@@ -1,0 +1,16 @@
+.build/
+.swiftpm/
+.scratch/
+upstream/
+Oracle/build/
+Oracle/bin/
+App/build/
+*.xcodeproj/xcuserdata/
+*.plk
+DerivedData/
+.DS_Store
+__pycache__/
+.build-*/
+App/build-*/
+App/PasswordSafe.xcodeproj/
+*.xcuserstate

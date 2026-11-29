@@ -1,0 +1,115 @@
+name: PasswordSafe
+options:
+  bundleIdPrefix: org.pwsafe.mac
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""          # set your Team ID here (or in Xcode › Signing & Capabilities)
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_HARDENED_RUNTIME: YES
+    SWIFT_STRICT_CONCURRENCY: minimal
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+packages:
+  PasswordSafeCore:
+    path: ..
+targets:
+  PasswordSafe:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources
+      - path: Shared
+      - path: Resources
+        excludes: [help]
+      - path: Resources/help
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: PasswordSafeCore
+        product: PasswordSafeCore
+      - target: PasswordSafeAutoFill
+        embed: true
+      - target: pwsafe-agent
+        embed: true
+        copy:
+          destination: executables
+    info:
+      path: Resources/Info.plist
+      properties:
+        CFBundleName: Password Safe
+        CFBundleDisplayName: Password Safe
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.productivity
+        NSHumanReadableCopyright: "Based on Password Safe, © 2003–2026 Rony Shapiro. Artistic License 2.0."
+        NSPrincipalClass: NSApplication
+        PWSAppGroup: $(TeamIdentifierPrefix)org.pwsafe.mac
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Password Safe Database
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Owner
+            LSItemContentTypes: [org.pwsafe.psafe3]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: org.pwsafe.psafe3
+            UTTypeDescription: Password Safe Database
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [psafe3]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.pwsafe.mac.PasswordSafe
+        PRODUCT_NAME: Password Safe
+        CODE_SIGN_ENTITLEMENTS: Resources/PasswordSafe.entitlements   # set-team.sh switches to PasswordSafe-signed.entitlements
+        CODE_SIGN_IDENTITY: "-"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
+  pwsafe-agent:
+    type: tool
+    platform: macOS
+    sources:
+      - path: ../Sources/pwsafe-agent
+    dependencies:
+      - package: PasswordSafeCore
+        product: PasswordSafeCore
+    settings:
+      base:
+        PRODUCT_NAME: pwsafe-agent
+        CODE_SIGN_IDENTITY: "-"
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+        SKIP_INSTALL: YES
+
+  PasswordSafeAutoFill:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: AutoFill
+      - path: Shared
+    dependencies:
+      - package: PasswordSafeCore
+        product: PasswordSafeCore
+      - sdk: AuthenticationServices.framework
+    info:
+      path: AutoFill/Info.plist
+      properties:
+        CFBundleDisplayName: Password Safe
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        PWSAppGroup: $(TeamIdentifierPrefix)org.pwsafe.mac
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).CredentialProviderViewController
+          NSExtensionAttributes:
+            ASCredentialProviderExtensionCapabilities:
+              ProvidesPasswords: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.pwsafe.mac.PasswordSafe.AutoFill
+        PRODUCT_NAME: PasswordSafeAutoFill
+        CODE_SIGN_ENTITLEMENTS: AutoFill/AutoFill-unsigned.entitlements   # set-team.sh switches to AutoFill.entitlements
+        CODE_SIGN_IDENTITY: "-"
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
