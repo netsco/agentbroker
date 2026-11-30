@@ -131,7 +131,7 @@ final class PickerModel: ObservableObject {
     func start() {
         let req = AgentProtocol.Request(op: .autofillList, client: "AutoFill", hosts: hosts)
         DispatchQueue.global().async {
-            let r = BridgeClient.send(req, timeout: 10)
+            let r = BridgeClient.send(req, timeout: 150)   // may wait while you unlock a database
             DispatchQueue.main.async {
                 // The app answered: use its approval flow even with no match for this site,
                 // so the user can search the database from here.
@@ -160,7 +160,7 @@ final class PickerModel: ObservableObject {
         guard q.count >= 2 else { searchResults = []; return }
         let req = AgentProtocol.Request(op: .autofillSearch, client: "AutoFill", hosts: hosts, query: q)
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) {
-            let r = BridgeClient.send(req, timeout: 10)
+            let r = BridgeClient.send(req, timeout: 150)
             DispatchQueue.main.async {
                 guard seq == self.searchSeq else { return }   // a newer search superseded this one
                 let found = r?.services ?? []

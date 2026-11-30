@@ -169,6 +169,13 @@ final class QuickFindModel: ObservableObject {
         }
     }
 
+    /// Opens databases that aren't open yet (one Touch ID prompt for remembered ones), then
+    /// brings Quick Find back to search them.
+    func openOnDemand(_ list: [(url: URL, readOnly: Bool)]) {
+        QuickFind.close(restoreFocus: false)
+        AppController.shared.ensureOpen(list) { QuickFind.show() }
+    }
+
     func unlock(_ s: DatabaseSession) {
         QuickFind.close(restoreFocus: false)
         guard let wc = AppController.shared.windows.first(where: { $0.session === s }) else { return }
@@ -222,6 +229,16 @@ struct QuickFindView: View {
         .onChange(of: model.refreshToken) { focused = true }
     }
 
+    /// Last session's databases that aren't open: unlock on demand, then search them.
+    @ViewBuilder private var closedButtons: some View {
+        let closed = AppController.knownClosed
+        ForEach(closed, id: \.url) { d in
+            Button(String(format: L("Unlock %@"), d.url.deletingPathExtension().lastPathComponent)) { model.openOnDemand([d]) }
+                .help(d.url.path)
+        }
+        if closed.count > 1 { Button(L("Unlock All")) { model.openOnDemand(closed) }.keyboardShortcut(.defaultAction) }
+    }
+
     @ViewBuilder private var content: some View {
         if model.unlocked.isEmpty {
             VStack(spacing: 10) {
@@ -230,11 +247,23 @@ struct QuickFindView: View {
                 ForEach(model.sessions.filter(\.isLocked), id: \.displayName) { s in
                     Button(String(format: L("Unlock %@"), s.displayName)) { model.unlock(s) }
                 }
-                if model.sessions.isEmpty {
+                closedButtons
+                if model.sessions.isEmpty && AppController.knownClosed.isEmpty {
                     Button(L("Open AgentBroker")) { QuickFind.close(restoreFocus: false); NSApp.activate(ignoringOtherApps: true); AppController.shared.showStartWindowOrFront() }
                 }
             }
         } else {
+            if !AppController.knownClosed.isEmpty {
+                HStack(spacing: 8) {
+                    Text(L("Not open:")).font(.caption).foregroundStyle(.secondary)
+                    ForEach(AppController.knownClosed, id: \.url) { d in
+                        Button(String(format: L("Unlock %@"), d.url.deletingPathExtension().lastPathComponent)) { model.openOnDemand([d]) }
+                            .controlSize(.small).help(d.url.path)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 12).padding(.top, 6)
+            }
             let hits = model.hits
             if hits.isEmpty {
                 Text(model.query.isEmpty ? L("Type to search your open databases.") : L("No matching entries."))

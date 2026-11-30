@@ -473,7 +473,11 @@ extension AgentBridge {
         // Anything that may show a prompt or window goes through one first-in, first-out queue,
         // one at a time, and never while another dialog is open; everything else is answered
         // at once, even while a dialog is open.
-        if [.secrets, .autofill, .autofillCode, .autofillCreate].contains(req.op) {
+        // A fill list or search from Safari or the browser extension while last session's
+        // databases aren't open yet: it waits in the same queue while they're unlocked.
+        let wantsOpen = [.autofillList, .autofillSearch].contains(req.op) && (peer.isOurAutoFillExtension || peer.isBrowserHost)
+            && !AppController.knownClosed.isEmpty
+        if wantsOpen || [.secrets, .autofill, .autofillCode, .autofillCreate].contains(req.op) {
             promptQueue.append((req, peer, reply))
             pumpPrompts()
             return
@@ -500,12 +504,39 @@ extension AgentBridge {
         let (req, peer, reply) = promptQueue.removeFirst()
         promptBusy = true
         var replied = false
-        serve(req, peer: peer) { resp in
+        openIfNeeded(req, peer: peer) { AgentBridge.shared.serve(req, peer: peer) { resp in
             guard !replied else { return }
             replied = true
             reply(resp)
             AgentBridge.shared.promptBusy = false
             SavedUnlock.onMainRunLoop { AgentBridge.shared.pumpPrompts() }
+        } }
+    }
+
+    /// Databases are opened when a request needs one that isn't open yet (with Touch ID if its
+    /// password is remembered, else the unlock dialog), then the request carries on.
+    func openIfNeeded(_ req: AgentProtocol.Request, peer: PeerInfo, then: @escaping @MainActor () -> Void) {
+        let closed = AppController.knownClosed
+        guard !closed.isEmpty else { then(); return }
+        switch req.op {
+        case .secrets:
+            guard isEnabled, case .error = target(for: req) else { then(); return }
+            let pick: [(url: URL, readOnly: Bool)]
+            if let want = req.database?.lowercased(), !want.isEmpty {
+                pick = closed.filter { [$0.url.lastPathComponent.lowercased(), $0.url.deletingPathExtension().lastPathComponent.lowercased(),
+                                        $0.url.path.lowercased()].contains(want) }
+            } else if let path = Self.defaultDatabasePath {
+                pick = closed.filter { $0.url.path == path }
+            } else if AppController.shared.windows.isEmpty, closed.count == 1 {
+                pick = closed
+            } else { pick = [] }
+            guard !pick.isEmpty else { then(); return }
+            AppController.shared.ensureOpen(pick, completion: then)
+        case .autofillList, .autofillSearch:
+            guard peer.isOurAutoFillExtension || peer.isBrowserHost else { then(); return }
+            AppController.shared.ensureOpen(closed, completion: then)
+        default:
+            then()
         }
     }
 

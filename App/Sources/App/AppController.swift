@@ -103,21 +103,12 @@ final class AppController: NSObject {
     }
     /// Opens databases: those with a password remembered in the keychain all with one Touch ID /
     /// Mac password prompt, then an unlock dialog for each of the rest, one after another.
-    func unlockAll(_ list: [(url: URL, readOnly: Bool)]) {
-        let openPaths = Set(windows.compactMap { $0.session.url?.standardizedFileURL.path })
-        let todo = list.filter { !openPaths.contains($0.url.standardizedFileURL.path) }
-        let saved = todo.filter { SavedUnlock.isSaved($0.url) }
-        guard !saved.isEmpty else { for d in todo { open(url: d.url, readOnly: d.readOnly) }; return }
-        SavedUnlock.loadAll(saved.map(\.url)) { [weak self] found in
-            guard let self else { return }
-            for d in todo {
-                if let p = found[d.url] { self.finishOpen(url: d.url, passphrase: p, readOnly: d.readOnly) }
-                else { self.open(url: d.url, readOnly: d.readOnly) }
-            }
-        }
-    }
+    func unlockAll(_ list: [(url: URL, readOnly: Bool)]) { ensureOpen(list) }
+
+    var isTerminating = false
 
     static func rememberSession(_ windows: [MainWindowController]) {
+        shared.isTerminating = true
         let list = windows.compactMap { wc in wc.session.url.map { (wc.session.isReadOnly ? "ro:" : "") + $0.path } }
         UserDefaults.standard.set(list, forKey: "LastSessionDatabases")
     }
@@ -158,11 +149,11 @@ final class AppController: NSObject {
         DispatchQueue.main.async { self.presentOpen(url: url, readOnly: readOnly) }
     }
 
-    private func presentOpen(url: URL, readOnly: Bool?) {
+    private func presentOpen(url: URL, readOnly: Bool?, then: (@MainActor () -> Void)? = nil) {
         let key = url.standardizedFileURL.path
         // It may have been opened meanwhile.
         if let existing = windows.first(where: { $0.session.url?.standardizedFileURL.path == key }) {
-            opening.remove(key); existing.window?.makeKeyAndOrderFront(nil); return
+            opening.remove(key); existing.window?.makeKeyAndOrderFront(nil); then?(); return
         }
         StartPanel.close()
         let ro = readOnly ?? (AppPrefs.shared.bool("DefaultOpenRO") || LaunchOptions.readOnly)
@@ -173,8 +164,38 @@ final class AppController: NSObject {
             case .ok(let pass, let readOnly): self.finishOpen(url: url, passphrase: pass, readOnly: readOnly)
             case .newDatabase: self.newDocument(nil)
             case .openOther: self.openDocument(nil)
-            default: if self.windows.isEmpty { StartPanel.show() }
+            default: if self.windows.isEmpty && then == nil { StartPanel.show() }
             }
+            then?()
+        }
+    }
+
+    /// Databases from last session that aren't open now (the ones that can be opened on demand).
+    static var knownClosed: [(url: URL, readOnly: Bool)] {
+        let open = Set(shared.windows.compactMap { $0.session.url?.standardizedFileURL.path })
+        return lastSession.filter { !open.contains($0.url.standardizedFileURL.path) }
+    }
+
+    /// Opens databases when something needs them (Quick Find, AutoFill, an agent): those with a
+    /// remembered password all with one Touch ID / Mac password prompt, then an unlock dialog
+    /// for each of the rest in turn. `completion` runs once all have been tried.
+    func ensureOpen(_ list: [(url: URL, readOnly: Bool)], completion: @escaping @MainActor () -> Void = {}) {
+        let openPaths = Set(windows.compactMap { $0.session.url?.standardizedFileURL.path })
+        let todo = list.filter { !openPaths.contains($0.url.standardizedFileURL.path) }
+        guard !todo.isEmpty else { completion(); return }
+        NSApp.activate(ignoringOtherApps: true)
+        let saved = todo.filter { SavedUnlock.isSaved($0.url) }
+        func dialogs(_ rest: ArraySlice<(url: URL, readOnly: Bool)>) {
+            guard let d = rest.first else { completion(); return }
+            guard opening.insert(d.url.standardizedFileURL.path).inserted else { dialogs(rest.dropFirst()); return }
+            presentOpen(url: d.url, readOnly: d.readOnly) { dialogs(rest.dropFirst()) }
+        }
+        guard !saved.isEmpty else { dialogs(todo[...]); return }
+        SavedUnlock.loadAll(saved.map(\.url)) { [weak self] found in
+            guard let self else { return }
+            for d in todo { if let p = found[d.url] { self.finishOpen(url: d.url, passphrase: p, readOnly: d.readOnly) } }
+            let open = Set(self.windows.compactMap { $0.session.url?.standardizedFileURL.path })
+            dialogs(todo.filter { !open.contains($0.url.standardizedFileURL.path) }[...])
         }
     }
 
@@ -252,6 +273,12 @@ final class AppController: NSObject {
     }
 
     func windowClosed(_ wc: MainWindowController) {
+        // Closed by you (not by quitting): no longer offered for opening on demand.
+        if !isTerminating, let u = wc.session.url {
+            let list = (UserDefaults.standard.stringArray(forKey: "LastSessionDatabases") ?? [])
+                .filter { $0 != u.path && $0 != "ro:" + u.path }
+            UserDefaults.standard.set(list, forKey: "LastSessionDatabases")
+        }
         windows.removeAll { $0 === wc }
         StatusItemController.shared.update()
     }
