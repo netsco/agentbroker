@@ -326,13 +326,16 @@ final class AppController: NSObject {
         StatusItemController.shared.update()
     }
 
+    /// No longer offered for opening on demand (closed by you).
+    static func forgetFromSession(_ u: URL) {
+        let list = (UserDefaults.standard.stringArray(forKey: "LastSessionDatabases") ?? [])
+            .filter { $0 != u.path && $0 != "ro:" + u.path }
+        UserDefaults.standard.set(list, forKey: "LastSessionDatabases")
+    }
+
     func windowClosed(_ wc: MainWindowController) {
         // Closed by you (not by quitting): no longer offered for opening on demand.
-        if !isTerminating, let u = wc.session.url {
-            let list = (UserDefaults.standard.stringArray(forKey: "LastSessionDatabases") ?? [])
-                .filter { $0 != u.path && $0 != "ro:" + u.path }
-            UserDefaults.standard.set(list, forKey: "LastSessionDatabases")
-        }
+        if !isTerminating, let u = wc.session.url { Self.forgetFromSession(u) }
         windows.removeAll { $0 === wc }
         StatusItemController.shared.update()
     }

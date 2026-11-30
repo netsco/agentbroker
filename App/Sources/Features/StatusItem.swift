@@ -114,6 +114,13 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         return img
     }
 
+    /// Close a database that's waiting to be opened on demand: it's no longer offered.
+    @objc func forgetWaiting(_ sender: NSMenuItem) {
+        guard let u = sender.representedObject as? URL else { return }
+        AppController.forgetFromSession(u)
+        update()
+    }
+
     @objc func unlockAllWaiting() {
         NSApp.activate(ignoringOtherApps: true)
         AppController.shared.unlockAll(AppController.lastSession)
@@ -139,20 +146,28 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         // one click to unlock each.
         let openPaths = Set(windows.compactMap { $0.session.url?.standardizedFileURL.path })
         let waiting = AppController.lastSession.filter { !openPaths.contains($0.url.standardizedFileURL.path) }
+        // Laid out like an open database: its name, then Unlock and Close.
         for d in waiting {
-            let it = NSMenuItem(title: String(format: L("Unlock %@"), DatabaseNames.name(for: d.url)),
-                                action: #selector(openDatabase(_:)), keyEquivalent: "")
-            it.target = self; it.representedObject = d.url
-            it.image = DatabaseColours.colour(for: d.url).dot(size: 12) ?? NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)
-            menu.addItem(it)
+            let header = NSMenuItem(title: DatabaseNames.name(for: d.url), action: #selector(openDatabase(_:)), keyEquivalent: "")
+            header.target = self; header.representedObject = d.url; header.toolTip = d.url.path
+            header.image = DatabaseColours.colour(for: d.url).dot(size: 12) ?? NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)
+            menu.addItem(header)
+            let unlock = NSMenuItem(title: L("Unlock"), action: #selector(openDatabase(_:)), keyEquivalent: "")
+            unlock.target = self; unlock.representedObject = d.url; unlock.indentationLevel = 1
+            menu.addItem(unlock)
+            let close = NSMenuItem(title: L("Close"), action: #selector(forgetWaiting(_:)), keyEquivalent: "")
+            close.target = self; close.representedObject = d.url; close.indentationLevel = 1
+            close.toolTip = L("Stop offering this database until you open it again.")
+            menu.addItem(close)
+            menu.addItem(.separator())
         }
         if waiting.count > 1 {
             let all = NSMenuItem(title: L("Unlock All"), action: #selector(unlockAllWaiting), keyEquivalent: "")
             all.target = self
             all.image = NSImage(systemSymbolName: "lock.open.fill", accessibilityDescription: nil)
             menu.insertItem(all, at: 0)
+            menu.insertItem(.separator(), at: 1)
         }
-        if !waiting.isEmpty { menu.addItem(.separator()) }
         for wc in windows {
             let s = wc.session
             let header = NSMenuItem(title: (s.databaseID > 0 ? "[\(s.databaseID)] " : "") + s.displayName + (s.isReadOnly ? " [" + L("Read-only") + "]" : ""), action: #selector(showWindow(_:)), keyEquivalent: "")
