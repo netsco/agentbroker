@@ -343,9 +343,9 @@ struct PickerView: View {
                         LazyVStack(spacing: 2) {
                             ForEach(shown, id: \.self) { s in
                                 LoginRow(title: s.group.isEmpty ? s.name : s.group + " › " + s.name,
-                                         detail: [s.username, AutoFillShared.host(s.url) ?? "",
-                                                  s.database.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? ""]
-                                            .filter { !$0.isEmpty }.joined(separator: " · ")) { model.pickRemote(s) }
+                                         detail: [s.username, AutoFillShared.host(s.url) ?? ""].filter { !$0.isEmpty }.joined(separator: " · "),
+                                         tag: Set(shown.map(\.database)).count > 1 ? (s.databaseName ?? s.database.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent }) : nil,
+                                         tint: s.databaseColour.flatMap(Color.init(hex:))) { model.pickRemote(s) }
                                     .disabled(model.waiting)
                             }
                         }
@@ -415,6 +415,8 @@ struct PickerView: View {
 private struct LoginRow: View {
     let title: String
     let detail: String
+    var tag: String? = nil
+    var tint: Color? = nil
     let action: () -> Void
     @State private var hover = false
     @Environment(\.isEnabled) private var enabled
@@ -424,7 +426,7 @@ private struct LoginRow: View {
             HStack(spacing: 10) {
                 Image(systemName: "key.fill").font(.system(size: 12)).foregroundStyle(.white)
                     .frame(width: 26, height: 26)
-                    .background(Circle().fill(Color.accentColor.gradient))
+                    .background(Circle().fill((tint ?? Color.accentColor).gradient))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
                     if !detail.isEmpty {
@@ -432,6 +434,12 @@ private struct LoginRow: View {
                     }
                 }
                 Spacer(minLength: 0)
+                if let tag {
+                    Text(tag).font(.caption.weight(.semibold)).lineLimit(1)
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .overlay(Capsule().strokeBorder((tint ?? .secondary).opacity(0.8)))
+                        .foregroundStyle(tint ?? .secondary)
+                }
             }
             .padding(.horizontal, 8).padding(.vertical, 6)
             .background(RoundedRectangle(cornerRadius: 7).fill(hover && enabled ? Color.primary.opacity(0.07) : .clear))
@@ -440,5 +448,13 @@ private struct LoginRow: View {
         .buttonStyle(.plain)
         .opacity(enabled ? 1 : 0.5)
         .onHover { hover = $0 }
+    }
+}
+
+extension Color {
+    /// From "#RRGGBB".
+    init?(hex: String) {
+        guard hex.hasPrefix("#"), hex.count == 7, let v = Int(hex.dropFirst(), radix: 16) else { return nil }
+        self.init(red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255)
     }
 }
