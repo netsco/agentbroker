@@ -118,6 +118,7 @@
     if (!msg || (msg.type !== "pwsafe-fill" && msg.type !== "pwsafe-code")) return;
     if (msg.origin !== location.origin) return;     // only fill the page the user approved
     closePanel();
+    filledAt = Date.now();
     if (msg.type === "pwsafe-code") fillCode(msg.code); else fill(msg.username, msg.password);
   });
 
@@ -139,6 +140,7 @@
 
   const STYLE = `
     :host { all: initial; }
+    [hidden] { display: none !important; }
     .btn { position: absolute; width: 20px; height: 20px; border: 0; padding: 0; margin: 0; cursor: pointer;
            background: url("${ICON}") center / 18px no-repeat; border-radius: 5px; opacity: .85; }
     .btn:hover { opacity: 1; background-color: rgba(0,0,0,.06); }
@@ -307,12 +309,15 @@
     lastServices = services;
   }
   let lastServices = [];
-  let codeMode = false;   // the field is a verification-code box
+  let codeMode = false;
+  let filledAt = 0;   // when values last arrived for this frame   // the field is a verification-code box
 
   async function pick(s) {
     renderList(lastServices, message("Approve the request in AgentBroker…", "busy"));
+    const started = Date.now();
     const r = await send({ type: codeMode ? "code" : "fill", entryID: s.id, database: s.database });
-    if (r.status === "ok") closePanel();
+    // Filled (the values arrived) or approved: close. Firefox can lose the reply after the fill.
+    if (r.status === "ok" || filledAt >= started) closePanel();
     else renderList(lastServices, message(explain(r, "Not filled."), "err"));
   }
 
