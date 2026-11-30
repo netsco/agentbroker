@@ -16,6 +16,9 @@ final class AgentBridge {
     private let ioQueue = DispatchQueue(label: "pwsafe.agent.io", attributes: .concurrent)
     var pendingCreate: PendingCreate?
     var pendingMint: PendingMint?
+    var promptQueue: [(AgentProtocol.Request, PeerInfo, @MainActor (AgentProtocol.Response) -> Void)] = []
+    var promptBusy = false
+    var promptRetryScheduled = false
     /// Entries whose login was just filled after approval (for the follow-on one-time code).
     var recentFills: [UUID: Date] = [:]
 
@@ -138,6 +141,7 @@ final class AgentBridge {
 
     func handle(_ req: AgentProtocol.Request, peer: PeerInfo) -> AgentProtocol.Response {
         if [.autofillList, .autofill, .autofillSearch, .autofillCreate, .autofillCode].contains(req.op) { return handleAutoFill(req, peer: peer) }
+        if req.op == .activity { return handleActivity(req, peer: peer) }
         guard isEnabled else {
             return .init(status: .denied, message: "AI agent access is turned off in Password Safe (Manage › AI Agents…).")
         }
@@ -157,7 +161,7 @@ final class AgentBridge {
         switch req.op {
         case .hello:
             return .init(status: .ok, message: "Password Safe agent bridge v\(AgentProtocol.version)")
-        case .revokeTokens:
+        case .revokeTokens, .activity:
             return .init(status: .error, message: "unreachable")
         case .autofillList, .autofill, .autofillSearch, .autofillCreate, .autofillCode:
             return .init(status: .error, message: "unreachable")
@@ -466,7 +470,46 @@ extension AgentBridge {
     /// Handles a request and replies when done. Everything answers at once except
     /// "new login", which opens the Add Entry window and answers when it closes.
     func handle(_ req: AgentProtocol.Request, peer: PeerInfo, reply: @escaping @MainActor (AgentProtocol.Response) -> Void) {
-        if req.op == .revokeTokens {
+        // Anything that may show a prompt or window goes through one first-in, first-out queue,
+        // one at a time, and never while another dialog is open; everything else is answered
+        // at once, even while a dialog is open.
+        if [.secrets, .autofill, .autofillCode, .autofillCreate].contains(req.op) {
+            promptQueue.append((req, peer, reply))
+            pumpPrompts()
+            return
+        }
+        serve(req, peer: peer, reply: reply)
+    }
+
+    /// Starts the next queued prompt-producing request when none is running and no other
+    /// dialog is open. The running one counts until it has replied (an Add Entry window or a
+    /// token mint included), so nothing overtakes it.
+    func pumpPrompts() {
+        guard !promptBusy, !promptQueue.isEmpty else { return }
+        guard NSApp.modalWindow == nil, !AgentAuthorization.inProgress else {
+            // Another dialog (e.g. unlocking a database) is open: try again once it's gone.
+            // (Main-queue blocks don't run during a modal, so this waits for it to close.)
+            if !promptRetryScheduled {
+                promptRetryScheduled = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    MainActor.assumeIsolated { AgentBridge.shared.promptRetryScheduled = false; AgentBridge.shared.pumpPrompts() }
+                }
+            }
+            return
+        }
+        let (req, peer, reply) = promptQueue.removeFirst()
+        promptBusy = true
+        var replied = false
+        serve(req, peer: peer) { resp in
+            guard !replied else { return }
+            replied = true
+            reply(resp)
+            AgentBridge.shared.promptBusy = false
+            SavedUnlock.onMainRunLoop { AgentBridge.shared.pumpPrompts() }
+        }
+    }
+
+    private func serve(_ req: AgentProtocol.Request, peer: PeerInfo, reply: @escaping @MainActor (AgentProtocol.Response) -> Void) {        if req.op == .revokeTokens {
             // Only our own pwsafe-agent, and only with the handle it was given.
             guard peer.isBundledAgentHelper, let h = req.handle else { reply(.init(status: .denied, message: "Not allowed.")); return }
             MintedTokens.shared.revoke(handle: h, why: "command finished") { reply(.init(status: .ok)) }
@@ -819,8 +862,10 @@ nonisolated final class AgentConnectionHandler: @unchecked Sendable {
         let sem = DispatchSemaphore(value: 0)
         final class Box: @unchecked Sendable { var data = Data() }
         let box = Box()
-        DispatchQueue.main.async { @Sendable in
-            MainActor.assumeIsolated {
+        // On the main run loop in modal modes too: a request that arrives while a dialog is open
+        // (unlocking a database, an alert) is answered instead of waiting for it to close.
+        SavedUnlock.onMainRunLoop {
+            do {
                 guard let req else {
                     box.data = (try? AgentProtocol.encode(AgentProtocol.Response(status: .error, message: "bad request"))) ?? Data()
                     sem.signal(); return

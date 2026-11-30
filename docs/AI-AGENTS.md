@@ -85,7 +85,7 @@ and lifetime. Rules:
   isn't enough. Unanswered requests are denied after 2 minutes.
 - Optional **15-minute grants** (off by default): inject only, exact same client
   executable + command + entries/fields; cleared on lock, sleep and quit;
-  listed with Revoke in the AI Agent Access window.
+  listed with Revoke in Manage › AI Agents… › Access.
 - The socket (`~/Library/Application Support/Password Safe/agent.sock`) is 0600 in a
   0700 directory; the peer's uid must match yours; its pid and executable path and
   ancestry (e.g. `pwsafe-agent ← node ← claude`) are shown in the prompt.
@@ -94,13 +94,31 @@ and lifetime. Rules:
 ## Access log
 Shared by AI-agent requests, Safari/app AutoFill and the Chrome/Edge/Brave extension (Source column), separate from
 everything else, never containing secret values:
+- before a record is written, every secret of the open databases (passwords, sensitive
+  fields, note lines) and every live minted token is masked in it, so a command line that
+  had a secret expanded into it is logged as `[REDACTED]`;
 - `access-audit.jsonl` in the app-group container (signed builds) or
   `~/Library/Application Support/Password Safe/agent-audit.jsonl` (0600), viewable,
-  filterable and exportable in the AI Agent Access window;
+  filterable, exportable and clearable in Manage › **Access Log…** (its own window, since it
+  covers AutoFill and the browser extension too; AI Agents, Browser Extension and AutoFill
+  each have a Show Access Log button);
 - mirrored to the unified log: `log stream --predicate 'subsystem == "org.pwsafe.mac.agent"'`.
 Each record: time, client, process chain and pid, mode, requested refs, matched
 entries, reason, command, decision (approved/denied/locked/not-found) and how it was
 authorised.
+
+## Reading the log from pwsafe-agent
+`pwsafe-agent activity` (MCP: `read_activity`) returns the log newest first, so an agent can
+check what happened, e.g. that its token was revoked. Only the bundled pwsafe-agent can read
+it, each read is itself logged, and it can be turned off in Manage › AI Agents… › Access.
+
+    pwsafe-agent activity --since 1h --event 'token-*'
+    pwsafe-agent activity --source autofill --decision denied --limit 20
+    pwsafe-agent activity --entry Cloudflare --search "id 1a2b" --json
+
+Filters (all optional, combined): `--source agent|autofill|browser`, `--decision`, `--event`
+(a trailing `*` matches a prefix), `--entry`, `--db`, `--search` (any field), `--since` /
+`--until` (`30m`, `2h`, `7d` or ISO 8601), `--limit` (default 50, at most 1000), `--json`.
 
 ## AutoFill uses the same flow
 The AutoFill extension sends `autofillList` (candidate entries for the site, no secrets)

@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 
 /// The password-safe skill (AI Agents window › Coding Agents): copies the bundled skill (how to use pwsafe-agent:
 /// inject by default, files through pipes, reveal as a last resort) into ~/.claude/skills or ~/.codex/skills,
@@ -42,6 +43,52 @@ enum ClaudeSkillInstaller {
     static func state(_ c: Client) -> State {
         guard let installed = installedText(c) else { return .notInstalled }
         return installed == skillText() ? .upToDate : .outdated
+    }
+
+    // MARK: Offering updates
+
+    /// After launch, once no dialog is open (the unlock dialog comes first): if an installed
+    /// copy differs from the one in this version of the app, offer to update it. "Don't ask
+    /// again" lasts until the next version of the skill.
+    static func offerUpdatesWhenIdle() {
+        func check(_ waited: Int) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                MainActor.assumeIsolated {
+                    guard NSApp.modalWindow == nil, !NSApp.windows.contains(where: { $0.attachedSheet != nil }),
+                          !AgentAuthorization.inProgress else {
+                        if waited < 600 { check(waited + 3) }   // try for ten minutes
+                        return
+                    }
+                    offerUpdates()
+                }
+            }
+        }
+        check(0)
+    }
+
+    private static var versionKey: String? {
+        skillText().map { SHA256.hash(data: Data($0.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined() }
+    }
+
+    static func offerUpdates() {
+        let outdated = Client.allCases.filter { state($0) == .outdated }
+        guard !outdated.isEmpty, let version = versionKey,
+              UserDefaults.standard.string(forKey: "SkillUpdateDeclined") != version else { return }
+        let names = outdated.map(\.rawValue).joined(separator: L(" and "))
+        let a = NSAlert()
+        a.messageText = String(format: L("Update the Password Safe skill for %@?"), names)
+        a.informativeText = L("This version of Password Safe has a newer skill (how coding agents request secrets, tokens and the access log). Changes you made to the installed copy are kept as SKILL.md.bak.")
+        a.addButton(withTitle: L("Update"))
+        a.addButton(withTitle: L("Not Now"))
+        a.showsSuppressionButton = true
+        a.suppressionButton?.title = L("Don't ask again for this version")
+        NSApp.activate(ignoringOtherApps: true)
+        let update = a.runModal() == .alertFirstButtonReturn
+        if !update, a.suppressionButton?.state == .on { UserDefaults.standard.set(version, forKey: "SkillUpdateDeclined") }
+        guard update else { return }
+        var failed: [String] = []
+        for c in outdated { do { try install(c) } catch { failed.append("\(c.rawValue): \(error.localizedDescription)") } }
+        if !failed.isEmpty { Alerts.error(L("Couldn't update the skill"), info: failed.joined(separator: "\n")) }
     }
 
     static func install(_ c: Client) throws {

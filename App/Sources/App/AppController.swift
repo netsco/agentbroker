@@ -78,6 +78,7 @@ final class AppController: NSObject {
         BrowserExtensionSetup.refreshIfEnabled()
         AgentBridge.shared.startIfEnabled()
         StatusItemController.shared.update()
+        ClaudeSkillInstaller.offerUpdatesWhenIdle()
         if let db = LaunchOptions.databaseArgument { open(url: db); return }
         if LaunchOptions.startClosed { return }
         showStartWindowOrFront()

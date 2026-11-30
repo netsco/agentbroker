@@ -222,9 +222,44 @@ final class AgentAudit: ObservableObject {
         watcher = src
     }
 
+    /// Every record is cleaned before it is written: the log never holds a secret, even when
+    /// a command line had one expanded into it.
     func record(_ r: AuditRecord) {
+        let r = Self.scrub(r)
         AuditLog.append(r)
         records.append(r)
+    }
+
+    /// Masks every secret of the open, unlocked databases (passwords, sensitive fields, note
+    /// lines) and every live minted token in the record's free text.
+    static func scrub(_ r: AuditRecord) -> AuditRecord {
+        var r = r
+        let mask = secretMask()
+        func clean(_ t: String?) -> String? {
+            guard let t, !mask.isEmpty else { return t }
+            return AgentProtocol.redact(t, secrets: mask).replacingOccurrences(of: #"\[REDACTED:s\d+\]"#, with: "[REDACTED]", options: .regularExpression)
+        }
+        r.reason = clean(r.reason); r.detail = clean(r.detail); r.command = r.command?.compactMap(clean)
+        r.refs = r.refs?.compactMap(clean); r.client = clean(r.client); r.process = clean(r.process)
+        r.scrubbed = true
+        return r
+    }
+
+    static func secretMask() -> [String: String] {
+        var secrets = Set<String>()
+        for s in AppController.shared.windows.map(\.session) where !s.isLocked {
+            for e in s.db.entries {
+                let p = s.db.resolvedPassword(e)
+                if p.count >= 4 { secrets.insert(p) }
+                for f in e.customFields where f.sensitive && f.value.count >= 4 { secrets.insert(f.value) }
+                for line in e.notes.split(whereSeparator: \.isNewline) {
+                    let t = line.trimmingCharacters(in: .whitespaces)
+                    if t.count >= 8 { secrets.insert(t) }
+                }
+            }
+        }
+        secrets.formUnion(MintedTokens.shared.liveValues)
+        return Dictionary(uniqueKeysWithValues: secrets.enumerated().map { ("s\($0.offset)", $0.element) })
     }
 
     func clear() {
@@ -256,7 +291,7 @@ enum AgentAccessWindow {
 
 /// Manage › AI Agents…: access settings, the access log, and Claude Code / MCP setup.
 struct AgentAccessView: View {
-    enum Tab: Hashable { case access, activity, claude }
+    enum Tab: Hashable { case access, claude }
     @MainActor final class TabBox: ObservableObject { @Published var value: Tab = .access }
     @MainActor static let selectedTab = TabBox()
     @ObservedObject private var tab = AgentAccessView.selectedTab
@@ -264,7 +299,6 @@ struct AgentAccessView: View {
     var body: some View {
         TabView(selection: $tab.value) {
             AgentSettingsTab().tabItem { Text(L("Access")) }.tag(Tab.access)
-            AgentActivityTab().tabItem { Text(L("Activity")) }.tag(Tab.activity)
             AgentClientsTab().tabItem { Text(L("Coding Agents")) }.tag(Tab.claude)
         }
         .padding(16)
@@ -276,6 +310,7 @@ private struct AgentSettingsTab: View {
     @ObservedObject var grants = AgentGrants.shared
     @State private var enabled = AgentBridge.shared.isEnabled
     @State private var grantsOn = AppPrefs.shared.boolDefault("AgentGrantsEnabled", false)
+    @State private var activityOn = AgentBridge.activityReadable
     @State private var defaultDB = AgentBridge.defaultDatabasePath ?? ""
     @State private var refresh = 0
     var openDatabases: [(name: String, path: String)] {
@@ -299,6 +334,12 @@ private struct AgentSettingsTab: View {
                 .onChange(of: defaultDB) { AgentBridge.defaultDatabasePath = defaultDB.isEmpty ? nil : defaultDB }
                 Toggle(L("Offer a 15-minute grant for an exact repeated command (inject only, cleared on lock)"), isOn: $grantsOn)
                     .onChange(of: grantsOn) { AppPrefs.shared.set("AgentGrantsEnabled", grantsOn); if !grantsOn { AgentGrants.shared.revokeAll() } }
+                HStack {
+                    Toggle(L("Let pwsafe-agent read the access log (pwsafe-agent activity; no secret values)"), isOn: $activityOn)
+                        .onChange(of: activityOn) { AppPrefs.shared.set("AgentActivityReadable", activityOn) }
+                    Spacer()
+                    Button(L("Show Access Log")) { AccessLogWindow.show(source: "agent") }
+                }
             }
             Section {
                 let rows = AppController.shared.windows.map(\.session).filter { !$0.isLocked }
@@ -369,52 +410,6 @@ private struct AgentSettingsTab: View {
     }
 }
 
-private struct AgentActivityTab: View {
-    @ObservedObject var audit = AgentAudit.shared
-    @State private var filter = ""
-
-    var shown: [AgentAudit.Record] {
-        let r = audit.records.reversed()
-        guard !filter.isEmpty else { return Array(r) }
-        let q = filter.lowercased()
-        return r.filter { [$0.event, $0.client, $0.process, $0.decision, $0.reason, $0.entries?.joined(separator: " ")].compactMap { $0 }.joined(separator: " ").lowercased().contains(q) }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(L("Access log: AI agents, AutoFill and the browser extension")).font(.headline)
-                Spacer()
-                TextField(L("Filter"), text: $filter).frame(width: 200)
-                Button(L("Export…")) { export() }
-                Button(L("Clear Log…")) { if Alerts.confirm(L("Clear the agent activity log?"), destructive: true) { audit.clear() } }
-            }
-            Table(shown) {
-                TableColumn(L("Time")) { r in Text(Fmt.date(r.time)).font(.caption) }.width(min: 110, ideal: 130)
-                TableColumn(L("Source")) { r in
-                    Label(r.sourceLabel, systemImage: r.source == "autofill" ? "globe" : (r.source == "browser" ? "puzzlepiece.extension" : "sparkles")).font(.caption)
-                }.width(min: 70, ideal: 90)
-                TableColumn(L("Event")) { r in Text(r.event + (r.mode.map { " (\($0))" } ?? "")).font(.caption) }.width(min: 80, ideal: 110)
-                TableColumn(L("Decision")) { r in
-                    Text(r.decision ?? "").font(.caption.weight(.semibold))
-                        .foregroundStyle(r.decision == "approved" ? .green : (r.decision == "denied" ? .red : .secondary))
-                }.width(min: 60, ideal: 80)
-                TableColumn(L("Database")) { r in Text(r.database ?? "").font(.caption) }.width(min: 70, ideal: 100)
-                TableColumn(L("Entries")) { r in Text((r.entries ?? r.refs ?? []).joined(separator: ", ")).font(.caption) }
-                TableColumn(L("Requested by")) { r in Text(r.process ?? r.client ?? "").font(.caption).help(r.client ?? "") }
-                TableColumn(L("Reason / command")) { r in
-                    Text([r.reason.map { "“\($0)”" }, r.command?.joined(separator: " ")].compactMap { $0 }.joined(separator: "  "))
-                        .font(.caption).help(r.command?.joined(separator: " ") ?? "")
-                }
-            }
-        }
-    }
-
-    func export() {
-        let p = NSSavePanel(); p.nameFieldStringValue = "password-safe-access-log.jsonl"
-        if p.runModal() == .OK, let u = p.url { try? FileManager.default.copyItem(at: AgentAudit.fileURL, to: u) }
-    }
-}
 
 private struct AgentClientsTab: View {
     @State private var states: [ClaudeSkillInstaller.Client: ClaudeSkillInstaller.State] = [:]

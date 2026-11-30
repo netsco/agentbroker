@@ -59,6 +59,13 @@ they are the same three operations.
    value in your context; it needs a separate, stronger approval. Use it only when the user
    asks to see the value or no command can consume it, and say why in the reason.
 
+## Checking what happened
+
+`pwsafe-agent activity --since 10m` shows the access log (decisions, token mints and
+revocations; never values). Filters: `--event 'token-*'`, `--decision`, `--entry`, `--search`,
+`--source`, `--limit`, `--json`. Use it to confirm a token was revoked or to see why a request
+was refused, rather than asking the user.
+
 ## When a request fails
 
 - **Denied:** the user said no. Stop and ask how they want to proceed (a reworded request

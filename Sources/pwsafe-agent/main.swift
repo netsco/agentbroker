@@ -251,6 +251,32 @@ func forwardSignals() {
     }
 }
 
+// MARK: - Access log
+
+/// One line per record: time, source, event, decision, database, entries, then details.
+func formatActivity(_ records: [AgentProtocol.ActivityRecord]) -> String {
+    let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+    return records.map { r in
+        var parts = [f.string(from: r.time), r.source, r.event, r.decision ?? "-", r.database ?? "-", (r.entries ?? []).joined(separator: ", ")]
+        var more: [String] = []
+        if let c = r.client { more.append("client: \(c)") }
+        if let m = r.method { more.append("via: \(m)") }
+        if let x = r.refs, !x.isEmpty { more.append("refs: " + x.joined(separator: " ")) }
+        if let c = r.command, !c.isEmpty { more.append("command: " + c.joined(separator: " ")) }
+        if let w = r.reason, !w.isEmpty { more.append("reason: \(w)") }
+        if let d = r.detail, !d.isEmpty { more.append(d) }
+        if let p = r.process { more.append("process: \(p)") }
+        parts.append(more.joined(separator: " | "))
+        return parts.joined(separator: "\t")
+    }.joined(separator: "\n")
+}
+
+func readActivity(_ filter: AgentProtocol.ActivityFilter, client: String) -> AgentProtocol.Response {
+    var req = AgentProtocol.Request(op: .activity, client: client)
+    req.filter = filter
+    return Bridge.send(req)
+}
+
 // MARK: - CLI
 
 func isValidEnvName(_ s: String) -> Bool {
@@ -275,6 +301,9 @@ func usage() -> Never {
                    when COMMAND finishes; --perm / --resource / --ttl narrow the token before it
           Everything in one exec is approved together, in one prompt.
       pwsafe-agent get [--reason TEXT] SERVICE[:FIELD]
+      pwsafe-agent activity [--source agent|autofill|browser] [--decision D] [--event E] [--entry TEXT]
+                            [--db NAME] [--search TEXT] [--since 30m|2h|7d|ISO] [--until …] [--limit N] [--json]
+          the access log, newest first (no secret values); options can repeat or take a,b,c
       pwsafe-agent mcp
     """)
     exit(64)
@@ -356,6 +385,39 @@ func cliMain() -> Never {
         guard r.status == .ok, let v = r.values?["value"] else { eprint("pwsafe-agent: \(r.message ?? r.status.rawValue)"); exit(77) }
         print(v)
         exit(0)
+    case "activity":
+        var f = AgentProtocol.ActivityFilter(), json = false
+        if let db = selectedDatabase { f.database = db }
+        func list(_ s: String) -> [String] { s.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
+        var i = 0
+        while i < args.count {
+            let opt = args[i]
+            if opt == "--json" { json = true; i += 1; continue }
+            i += 1; guard i < args.count else { usage() }
+            let v = args[i]
+            switch opt {
+            case "--source": f.sources = (f.sources ?? []) + list(v)
+            case "--decision": f.decisions = (f.decisions ?? []) + list(v)
+            case "--event": f.events = (f.events ?? []) + list(v)
+            case "--entry": f.entry = v
+            case "--search": f.search = v
+            case "--since", "--until":
+                guard let d = AgentProtocol.ActivityFilter.time(v) else { eprint("pwsafe-agent: \(opt) takes 30m, 2h, 7d or an ISO time"); exit(64) }
+                if opt == "--since" { f.since = d } else { f.until = d }
+            case "--limit": guard let n = Int(v), n > 0 else { usage() }; f.limit = n
+            default: usage()
+            }
+            i += 1
+        }
+        let r = readActivity(f, client: clientName())
+        guard r.status == .ok else { eprint("pwsafe-agent: \(r.message ?? r.status.rawValue)"); exit(77) }
+        let recs = r.records ?? []
+        if let m = r.message { eprint("pwsafe-agent: \(m)") }
+        if json {
+            let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+            print(String(decoding: (try? enc.encode(recs)) ?? Data(), as: UTF8.self))
+        } else if !recs.isEmpty { print(formatActivity(recs)) }
+        exit(0)
     case "mcp":
         MCPServer().run()
     default:
@@ -410,6 +472,20 @@ final class MCPServer {
                             "database": ["type": "string", "description": "Which open database to use (its name or file name). Optional when only one is open or the user chose a default."],
                          ] as [String: Any],
                          "required": ["command", "reason"]] as [String: Any]],
+        ["name": "read_activity",
+         "description": "Read Password Safe's access log (newest first): AI-agent requests, token mints and revocations, and AutoFill/browser fills, with decisions. Never contains secret values. Use it to check what happened to a request, e.g. that a token was revoked.",
+         "inputSchema": ["type": "object",
+                         "properties": [
+                            "sources": ["type": "array", "items": ["type": "string"], "description": "agent, autofill, browser"],
+                            "decisions": ["type": "array", "items": ["type": "string"], "description": "e.g. approved, denied, revoked, revoke-failed, rejected"],
+                            "events": ["type": "array", "items": ["type": "string"], "description": "e.g. request, token-minted, token-revoked, autofill; a trailing * matches a prefix (token-*)"],
+                            "entry": ["type": "string", "description": "Text in an entry name"],
+                            "database": ["type": "string"],
+                            "search": ["type": "string", "description": "Text anywhere in the record"],
+                            "since": ["type": "string", "description": "30m, 2h, 7d or an ISO 8601 time"],
+                            "until": ["type": "string"],
+                            "limit": ["type": "integer", "description": "Default 50, at most 1000"],
+                         ] as [String: Any]] as [String: Any]],
         ["name": "reveal_secret",
          "description": "Return a secret's value to you. Requires a separate, explicit approval by the user and should be avoided: use run_with_secrets instead whenever the secret only needs to be passed to a program.",
          "inputSchema": ["type": "object",
@@ -502,6 +578,21 @@ final class MCPServer {
                 if !res.stderr.isEmpty { out += "stderr:\n\(res.stderr.prefix(20_000))\n" }
                 return text(out, error: res.status != 0)
             } catch { return text("Couldn't run command: \(error.localizedDescription)", error: true) }
+        case "read_activity":
+            var f = AgentProtocol.ActivityFilter()
+            func strings(_ k: String) -> [String]? { (a[k] as? [String]) ?? (a[k] as? String).map { [$0] } }
+            f.sources = strings("sources"); f.decisions = strings("decisions"); f.events = strings("events")
+            f.entry = a["entry"] as? String; f.database = a["database"] as? String; f.search = a["search"] as? String
+            for k in ["since", "until"] {
+                guard let v = a[k] else { continue }
+                guard let s = v as? String, let d = AgentProtocol.ActivityFilter.time(s) else { return text("\(k) takes 30m, 2h, 7d or an ISO time", error: true) }
+                if k == "since" { f.since = d } else { f.until = d }
+            }
+            if let l = a["limit"] { guard let n = l as? Int, n > 0 else { return text("limit must be a positive whole number", error: true) }; f.limit = n }
+            let r = readActivity(f, client: client)
+            guard r.status == .ok else { return text(r.message ?? r.status.rawValue, error: true) }
+            let recs = r.records ?? []
+            return text((r.message.map { $0 + "\n" } ?? "") + (recs.isEmpty ? "No matching records." : formatActivity(recs)))
         case "reveal_secret":
             guard let service = a["service"] as? String else { return text("service is required", error: true) }
             let ref = AgentProtocol.SecretRef(service: service, field: (a["field"] as? String) ?? "password")

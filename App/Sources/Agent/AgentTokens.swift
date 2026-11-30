@@ -131,6 +131,11 @@ final class MintedTokens {
 
     func revokeNow(_ item: Item, why: String) { revoke([item], why: why) }
 
+    /// Values of tokens that may still work (for masking them in log reads).
+    var liveValues: [String] {
+        (groups.values.flatMap(\.items) + pending.values).map(\.token.value).filter { $0.count >= 4 }
+    }
+
     /// When a database locks or closes: its tokens go too.
     func revokeAll(for session: DatabaseSession) {
         for (h, g) in groups where g.session === session { revoke(handle: h, why: "database locked or closed") }
@@ -179,6 +184,72 @@ final class MintedTokens {
             Task { @MainActor in if await TokenMinter.revoke(it.token) { MintedTokens.shared.pending[k] = nil } }
         }
         if groups.isEmpty && pending.isEmpty { sweep?.invalidate(); sweep = nil }
+    }
+}
+
+// MARK: - Reading the access log (pwsafe-agent activity)
+
+extension AgentBridge {
+    static var activityReadable: Bool { AppPrefs.shared.boolDefault("AgentActivityReadable", true) }
+
+    /// The access log for our own pwsafe-agent, filtered. It never holds secret values; the
+    /// read itself is logged.
+    func handleActivity(_ req: AgentProtocol.Request, peer: PeerInfo) -> AgentProtocol.Response {
+        guard peer.isBundledAgentHelper else { return .init(status: .denied, message: "Only Password Safe's pwsafe-agent can read the access log.") }
+        // The main switch covers this too: with AI-agent access off, nothing is served.
+        guard isEnabled else { return .init(status: .denied, message: "AI agent access is turned off in Password Safe (Manage › AI Agents…).") }
+        guard Self.activityReadable else {
+            return .init(status: .denied, message: "Reading the access log is turned off in Password Safe (Manage › AI Agents… › Access).")
+        }
+        var filter = req.filter ?? AgentProtocol.ActivityFilter()
+        let sessions = AppController.shared.windows.map(\.session)
+        // --db takes a database name or file name; the log records the name.
+        if let want = filter.database, !want.isEmpty,
+           let s = sessions.first(where: { s in
+               [s.displayName, s.url?.lastPathComponent, s.url?.deletingPathExtension().lastPathComponent, s.url?.path]
+                   .compactMap { $0 }.contains { $0.caseInsensitiveCompare(want) == .orderedSame }
+           }) {
+            filter.database = s.displayName
+        }
+        // Records are cleaned of secrets when written (AgentAudit.record). Older records, from
+        // before that, are cleaned now against the open databases, or lose their free text if
+        // their database isn't open. Filtering runs on the cleaned records.
+        let openNames = Set(sessions.filter { !$0.isLocked }.map(\.displayName))
+        let all = AgentAudit.shared.records.map { r0 -> AgentProtocol.ActivityRecord in
+            var r = r0
+            if r.scrubbed != true {
+                if (r.command != nil || r.reason != nil), !(r.database.map(openNames.contains) ?? false) {
+                    r.command = nil; r.reason = nil
+                    r.detail = "(command and reason hidden: recorded before secrets were masked in the log)"
+                }
+                r = AgentAudit.scrub(r)
+            }
+            var a = AgentProtocol.ActivityRecord(time: r.time, source: r.source ?? "agent", event: r.event)
+            a.database = r.database; a.client = r.client; a.process = r.process; a.pid = r.pid; a.op = r.op; a.mode = r.mode
+            a.refs = r.refs; a.entries = r.entries; a.decision = r.decision; a.method = r.method
+            a.reason = r.reason; a.command = r.command; a.detail = r.detail
+            return a
+        }
+        var out = filter.apply(all)
+        // Keep the reply well under the client's 4 MB limit.
+        var message: String?
+        let enc = JSONEncoder()
+        var size = 0, kept = 0
+        for r in out {
+            size += ((try? enc.encode(r))?.count ?? 0) + 1
+            if size > 3_000_000 { break }
+            kept += 1
+        }
+        if kept < out.count {
+            message = "Showing the newest \(kept) of \(out.count) matching records; narrow the filter (--since, --limit) for the rest."
+            out = Array(out.prefix(kept))
+        }
+        var rec = AuditRecord(event: "activity-read", peer: peer, req: req, decision: "allowed", detail: "\(out.count) records")
+        rec.op = "activity"
+        AgentAudit.shared.record(rec)
+        var resp = AgentProtocol.Response(status: .ok, message: message)
+        resp.records = out
+        return resp
     }
 }
 

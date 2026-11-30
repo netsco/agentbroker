@@ -89,6 +89,9 @@ Windows version: the same screens, settings and behaviour, in native Mac control
 **Mac-only additions**
 - [Browser AutoFill](#browser-autofill) through the system credential provider.
 - [AI agent access](#ai-agent-access) with per-request authorisation.
+- **Token sources** (Cloudflare, Linode, GitHub App, OAuth 2): agents get short-lived, narrowed tokens instead of stored credentials.
+- An **Access Log** window (Manage › Access Log…) for every fill and agent request, with no secret values.
+- The details pane hides the password, one-time code and notes separately, with a copy button per notes line.
 - **Quick Find** (⌃⌥Space from any app, changeable in Options › Shortcuts): search every unlocked database and copy the password (↩), username (⇧↩) or one-time code (⌥↩), open the URL (⌘O) or show the entry (⌘↩).
 - Per-database **Remember in Keychain**: unlock with Touch ID (or your Mac password).
 - A Safety Archive of automatic backups ([below](#data-safety-saving-and-backups)).
@@ -148,7 +151,7 @@ There are two independent layers of backups:
 ## Browser AutoFill
 
 Two ways to fill logins in a browser; both go through the same per-fill approval in the
-app and the same **access log** (Manage › AI Agents…, Source column).
+app and the same **access log** (Manage › **Access Log…**).
 
 ### Safari and apps: AutoFill extension
 
@@ -224,15 +227,17 @@ claude mcp add password-safe -- "/Applications/Password Safe.app/Contents/MacOS/
 - **Reveal**, which returns the value to the agent, has its own explicit prompt.
 - **Token sources** (Cloudflare, Linode, GitHub App, OAuth 2): the stored credential is never handed out. The agent gets a new token limited to the permissions, resources and minutes it asked for, within limits set on the entry, and the token is revoked when its command finishes. Create one from Manage › AI Agents… › **New Token Source**.
 - Everything one command needs (secrets, files and tokens) is approved together in one prompt.
+- `pwsafe-agent activity` (MCP `read_activity`) reads the access log with filters (source, decision, event, entry, text, time), so an agent can check what happened; it can be turned off in AI Agent Access.
 - Optional 15-minute grants are off by default. They apply only to inject mode and only to the exact same client and command, and are cleared on lock, sleep and quit.
-- **One access log** for AI-agent requests *and* AutoFill fills, approved or denied, with no secret values. It's kept as `access-audit.jsonl` in the shared app-group container in signed builds, or as `~/Library/Application Support/Password Safe/agent-audit.jsonl` otherwise. It's viewable, filterable and exportable in the AI Agent Access window, and also in Console with `log stream --predicate 'subsystem == "org.pwsafe.mac.agent"'`.
+- **One access log** for AI-agent requests *and* AutoFill and browser-extension fills, approved or denied. Secret values are never recorded: before a record is written, every secret of the open databases and every live token is masked in it. It's kept as `access-audit.jsonl` in the shared app-group container in signed builds, or as `~/Library/Application Support/Password Safe/agent-audit.jsonl` otherwise. It's viewable, filterable by source and text, exportable and clearable in Manage › **Access Log…**, and also in Console with `log stream --predicate 'subsystem == "org.pwsafe.mac.agent"'`.
 
 
 **Skill for Claude Code and Codex:** `integrations/claude-code/password-safe/SKILL.md` teaches a
 coding agent to find secrets with `pwsafe-agent list`, inject them by default, pass files
 through pipes (`--file`) and reveal only as a last resort. It ships inside the app: install it
 from Manage › AI Agents… › Coding Agents (into `~/.claude/skills` and/or `~/.codex/skills`),
-which also has the `claude mcp add` / `codex mcp add` commands.
+which also has the `claude mcp add` / `codex mcp add` commands. After an app update, Password
+Safe offers to update an installed copy that's out of date.
 
 ---
 

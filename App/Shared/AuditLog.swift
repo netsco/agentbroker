@@ -25,6 +25,8 @@ nonisolated struct AuditRecord: Codable, Identifiable, Hashable, Sendable {
     var decision: String?
     var method: String?
     var detail: String?
+    /// Free text was checked for secrets before the record was written.
+    var scrubbed: Bool?
 
     var sourceLabel: String {
         switch source { case "autofill": "AutoFill"; case "browser": "Browser"; default: "AI agent" }

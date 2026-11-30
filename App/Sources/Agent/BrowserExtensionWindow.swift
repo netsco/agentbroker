@@ -70,6 +70,7 @@ private struct BrowserExtensionView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
+                    Button(L("Show Access Log")) { AccessLogWindow.show(source: "browser") }
                     Toggle("", isOn: Binding(get: { on }, set: setOn)).toggleStyle(.switch).labelsHidden()
                 }
                 .padding(6)

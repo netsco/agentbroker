@@ -45,7 +45,7 @@ public enum AgentProtocol {
     }
 
     public struct Request: Codable, Sendable {
-        public enum Op: String, Codable, Sendable { case hello, list, secrets, revokeTokens, autofillList, autofill, autofillSearch, autofillCreate, autofillCode }
+        public enum Op: String, Codable, Sendable { case hello, list, secrets, revokeTokens, activity, autofillList, autofill, autofillSearch, autofillCreate, autofillCode }
         public var v = AgentProtocol.version
         public var op: Op
         public var mode: Mode?
@@ -77,6 +77,8 @@ public enum AgentProtocol {
         public var tokens: [String: TokenSpec]?
         /// revokeTokens: the handle a secrets reply gave.
         public var handle: String?
+        /// activity: which records.
+        public var filter: ActivityFilter?
 
         public init(op: Op, mode: Mode? = nil, refs: [String: SecretRef]? = nil, reason: String? = nil, command: [String]? = nil,
                     client: String? = nil, hosts: [String]? = nil, entryID: String? = nil, cwd: String? = nil, database: String? = nil,
@@ -109,6 +111,8 @@ public enum AgentProtocol {
         public var services: [ServiceInfo]?
         /// Minted tokens: pass back in a revokeTokens request when the command has finished.
         public var handle: String?
+        /// activity: matching access-log records, newest first.
+        public var records: [ActivityRecord]?
         public init(status: Status, message: String? = nil, values: [String: String]? = nil, services: [ServiceInfo]? = nil) {
             self.status = status; self.message = message; self.values = values; self.services = services
         }

@@ -74,6 +74,7 @@ final class AutoFillManager {
         a.addButton(withTitle: L("Use for AutoFill"))
         a.addButton(withTitle: L("Turn Off AutoFill"))
         a.addButton(withTitle: L("Cancel"))
+        a.addButton(withTitle: L("Show Access Log"))
         a.showsSuppressionButton = true
         a.suppressionButton?.title = AutoFillShared.biometricsAvailable ? L("Unlock AutoFill with Touch ID") : L("Unlock AutoFill with your login password (no Touch ID found)")
         switch a.runModal() {
@@ -93,6 +94,8 @@ final class AutoFillManager {
             requestProviderEnabled()
         case .alertSecondButtonReturn:
             turnOff()
+        case NSApplication.ModalResponse(rawValue: NSApplication.ModalResponse.alertThirdButtonReturn.rawValue + 1):
+            AccessLogWindow.show(source: "autofill")
         default: break
         }
     }
