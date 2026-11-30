@@ -201,7 +201,11 @@ final class OptionsModel: ObservableObject {
     static let defaultAutotype = "\\u\\t\\p\\n"
 
     static func isDB(_ storage: PrefStorage) -> Bool { storage == .database || storage == .deprecatedDB }
-    static func boolIsDB(_ k: String) -> Bool { isDB(PrefTables.bools[PrefTables.boolIndex(k)].storage) }
+    /// App-only settings (not in upstream's table, e.g. StartHidden) are stored by the app.
+    static func boolIsDB(_ k: String) -> Bool {
+        guard let d = PrefTables.bools.first(where: { $0.name == k }) else { return false }
+        return isDB(d.storage)
+    }
     static func intIsDB(_ k: String) -> Bool { isDB(PrefTables.ints[PrefTables.intIndex(k)].storage) }
     static func stringIsDB(_ k: String) -> Bool { isDB(PrefTables.strings[PrefTables.stringIndex(k)].storage) }
     static func intRange(_ k: String) -> ClosedRange<Int> {
