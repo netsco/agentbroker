@@ -68,6 +68,10 @@ private struct BrowserExtensionView: View {
                         Text(on ? L("The browser extension is on") : L("The browser extension is off")).font(.headline)
                         Text(on ? L("AgentBroker answers requests from the extension.") : L("Turn it on before installing the extension."))
                             .font(.caption).foregroundStyle(.secondary)
+                        ForEach(BrowserExtensionSetup.lastFailures, id: \.self) { f in
+                            Text(String(format: L("Couldn't set up %@. Switch off and on to retry."), f))
+                                .font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     Spacer()
                     Button(L("Show Access Log")) { AccessLogWindow.show(source: "browser") }

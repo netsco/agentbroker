@@ -42,6 +42,9 @@ enum BrowserExtensionSetup {
             appSupport.appendingPathComponent("AgentBroker/\($0)", isDirectory: true)
         }
     }
+    /// Browsers the last setup couldn't register, with why (shown in the Browser Extension window).
+    static var lastFailures: [String] = []
+
     static func installed(_ b: Browser) -> Bool {
         b.appBundleIDs.contains { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }
     }
@@ -58,12 +61,21 @@ enum BrowserExtensionSetup {
             else { m["allowed_origins"] = ["chrome-extension://\(extensionID)/"] }
             return try JSONSerialization.data(withJSONObject: m, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         }
-        var done: [String] = []
+        var done: [String] = [], failed: [String] = []
+        // Each browser on its own: one that can't be set up doesn't stop the others.
         for b in browsers where installed(b) {
             let url = manifestURL(b)
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try manifest(firefox: b.isFirefox).write(to: url, options: .atomic)
-            done.append(b.name)
+            do {
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try manifest(firefox: b.isFirefox).write(to: url, options: .atomic)
+                done.append(b.name)
+            } catch {
+                failed.append("\(b.name): \(error.localizedDescription)")
+            }
+        }
+        lastFailures = failed
+        if !failed.isEmpty {
+            AuditLog.append(AuditRecord(source: "browser", event: "browser-extension-setup-failed", detail: failed.joined(separator: "; ")))
         }
         try removeOldCopies()
         AgentBridge.browserExtensionEnabled = true
