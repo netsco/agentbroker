@@ -2,7 +2,7 @@ import AppKit
 import LocalAuthentication
 import OSLog
 import SwiftUI
-import PasswordSafeCore
+import AgentBrokerCore
 
 // MARK: - Per-request authorisation
 
@@ -56,7 +56,7 @@ enum AgentAuthorization {
         switch mode {
         case .reveal: reason = String(format: L("reveal a secret from \"%@\" to an AI agent"), items.first?.entry.title ?? "")
         case .autofill: reason = String(format: L("fill your login for %@"), items.first?.name ?? "")
-        case .inject: reason = L("let an AI agent use secrets from Password Safe")
+        case .inject: reason = L("let an AI agent use secrets from AgentBroker")
         }
         if let method = authenticate(reason: reason) { return Decision(method: method, grantMinutes: result.grant) }
         // Fallback: master password.
@@ -113,9 +113,9 @@ struct AgentRequestView: View {
                          : (mode == .autofill ? L("AutoFill wants to fill a login") : L("An AI agent wants to use secrets")))
                         .font(.headline)
                     // Only verified identity here: the request's own client label is attacker-controlled.
-                    Text(peer.isBundledAgentHelper ? (request.client ?? "pwsafe-agent")
-                         : peer.isBrowserHost ? String(format: L("Password Safe extension in %@"), peer.browserName ?? "")
-                         : (peer.isOurAutoFillExtension ? L("Password Safe AutoFill")
+                    Text(peer.isBundledAgentHelper ? (request.client ?? "agentbroker-cli")
+                         : peer.isBrowserHost ? String(format: L("AgentBroker extension in %@"), peer.browserName ?? "")
+                         : (peer.isOurAutoFillExtension ? L("AgentBroker AutoFill")
                             : String(format: L("Unverified program: %@"), URL(fileURLWithPath: peer.executable).lastPathComponent)))
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -147,7 +147,7 @@ struct AgentRequestView: View {
             }
             Text(mode == .reveal
                  ? ((request.mode ?? .inject) == .inject
-                    ? L("This request didn't come from Password Safe's own pwsafe-agent, so the secret can't be kept from the requester: approving gives it the value. Only allow this if you trust the request.")
+                    ? L("This request didn't come from AgentBroker's own agentbroker-cli, so the secret can't be kept from the requester: approving gives it the value. Only allow this if you trust the request.")
                     : L("The value will be returned to the agent and may be stored in its conversation history. Only allow this if you trust the request."))
                  : (mode == .autofill
                     ? L("The username and password will be filled into the page or app that asked. Check the website is the one you expect.")
@@ -323,7 +323,7 @@ private struct AgentSettingsTab: View {
     var body: some View {
         Form {
             Section {
-                Toggle(L("Allow AI agents to request secrets (pwsafe-agent and MCP)"), isOn: $enabled)
+                Toggle(L("Allow AI agents to request secrets (agentbroker-cli and MCP)"), isOn: $enabled)
                     .onChange(of: enabled) { AgentBridge.shared.setEnabled(enabled) }
                 Text(L("Every request must be approved here with Touch ID or your password. Only entries you mark with \"Allow AI Agent Access\" can be requested."))
                     .font(.caption).foregroundStyle(.secondary)
@@ -338,7 +338,7 @@ private struct AgentSettingsTab: View {
                 Toggle(L("Offer a 15-minute grant for an exact repeated command (inject only, cleared on lock)"), isOn: $grantsOn)
                     .onChange(of: grantsOn) { AppPrefs.shared.set("AgentGrantsEnabled", grantsOn); if !grantsOn { AgentGrants.shared.revokeAll() } }
                 HStack {
-                    Toggle(L("Let pwsafe-agent read the access log (pwsafe-agent activity; no secret values)"), isOn: $activityOn)
+                    Toggle(L("Let agentbroker-cli read the access log (agentbroker-cli activity; no secret values)"), isOn: $activityOn)
                         .onChange(of: activityOn) { AppPrefs.shared.set("AgentActivityReadable", activityOn) }
                     Spacer()
                     Button(L("Show Access Log")) { AccessLogWindow.show(source: "agent") }
@@ -418,23 +418,23 @@ private struct AgentClientsTab: View {
     @State private var states: [ClaudeSkillInstaller.Client: ClaudeSkillInstaller.State] = [:]
     @State private var message: [ClaudeSkillInstaller.Client: String] = [:]
     @State private var copied = ""
-    private var cli: String { AgentInstall.cliPath ?? "pwsafe-agent" }
+    private var cli: String { AgentInstall.cliPath ?? "agentbroker-cli" }
 
     var body: some View {
         Form {
             Section {
-                Text(L("The password-safe skill teaches coding agents to get credentials from Password Safe: injected into commands by default, passed as files through pipes instead of temporary files, short-lived tokens from token sources, and revealed only as a last resort. It can also check the access log. You still approve every request."))
+                Text(L("The agentbroker skill teaches coding agents to get credentials from AgentBroker: injected into commands by default, passed as files through pipes instead of temporary files, short-lived tokens from token sources, and revealed only as a last resort. It can also check the access log. You still approve every request."))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 ForEach(ClaudeSkillInstaller.Client.allCases) { c in skillRow(c) }
             } header: { Text(L("Skill")) }
             Section(L("MCP server")) {
                 Text(L("Tools: list_services, run_with_secrets (inject; files through pipes; short-lived tokens from token sources), read_activity (the access log) and reveal_secret."))
                     .font(.caption).foregroundStyle(.secondary)
-                commandRow("Claude Code", "claude mcp add password-safe -- \(ClaudeSkillInstaller.shellQuote(cli)) mcp")
-                commandRow("Codex", "codex mcp add password-safe -- \(ClaudeSkillInstaller.shellQuote(cli)) mcp")
+                commandRow("Claude Code", "claude mcp add agentbroker -- \(ClaudeSkillInstaller.shellQuote(cli)) mcp")
+                commandRow("Codex", "codex mcp add agentbroker -- \(ClaudeSkillInstaller.shellQuote(cli)) mcp")
                 LabeledContent(L("Other clients")) { Button(L("Copy MCP Config")) { AgentInstall.copyMCPConfig() } }
             }
-            Section(L("Command line")) { commandRow("pwsafe-agent", cli) }
+            Section(L("Command line")) { commandRow("agentbroker-cli", cli) }
         }
         .formStyle(.grouped)
         .onAppear(perform: refresh)
@@ -493,19 +493,19 @@ private struct AgentClientsTab: View {
 
 @MainActor
 enum AgentInstall {
-    /// pwsafe-agent is bundled in the app (Contents/MacOS/pwsafe-agent) when built with Xcode.
+    /// agentbroker-cli is bundled in the app (Contents/MacOS/agentbroker-cli) when built with Xcode.
     static var cliPath: String? {
-        let p = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/pwsafe-agent").path
+        let p = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/agentbroker-cli").path
         return FileManager.default.isExecutableFile(atPath: p) ? p : nil
     }
 
     static func copyMCPConfig() {
-        let path = cliPath ?? "pwsafe-agent"
+        let path = cliPath ?? "agentbroker-cli"
         // Real JSON (any path is escaped correctly).
-        let cfg: [String: Any] = ["mcpServers": ["password-safe": ["command": path, "args": ["mcp"]]]]
+        let cfg: [String: Any] = ["mcpServers": ["agentbroker": ["command": path, "args": ["mcp"]]]]
         let data = (try? JSONSerialization.data(withJSONObject: cfg, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])) ?? Data()
         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(String(decoding: data, as: UTF8.self), forType: .string)
-        Alerts.info(L("MCP configuration copied"), info: L("Add it to your MCP client's configuration, e.g. for Claude Code run:\nclaude mcp add password-safe -- ") + ClaudeSkillInstaller.shellQuote(path) + " mcp")
+        Alerts.info(L("MCP configuration copied"), info: L("Add it to your MCP client's configuration, e.g. for Claude Code run:\nclaude mcp add agentbroker -- ") + ClaudeSkillInstaller.shellQuote(path) + " mcp")
     }
 }
 

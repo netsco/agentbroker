@@ -1,7 +1,7 @@
 import AppKit
 import AuthenticationServices
 import OSLog
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// App side of AutoFill: keeps the encrypted mirror in the app-group container
 /// current, and publishes credential *identities* (site + username, never
@@ -70,7 +70,7 @@ final class AutoFillManager {
         }
         let a = NSAlert()
         a.messageText = L("Use this database for AutoFill?")
-        a.informativeText = L("Safari and other apps will be able to offer logins from this database. An encrypted copy is kept for the AutoFill extension; usernames and websites (not passwords) are shared with macOS so it can suggest them. Then turn on Password Safe in System Settings › General › AutoFill & Passwords.")
+        a.informativeText = L("Safari and other apps will be able to offer logins from this database. An encrypted copy is kept for the AutoFill extension; usernames and websites (not passwords) are shared with macOS so it can suggest them. Then turn on AgentBroker in System Settings › General › AutoFill & Passwords.")
         a.addButton(withTitle: L("Use for AutoFill"))
         a.addButton(withTitle: L("Turn Off AutoFill"))
         a.addButton(withTitle: L("Cancel"))
@@ -100,7 +100,7 @@ final class AutoFillManager {
         }
     }
 
-    /// Asks macOS to turn Password Safe on as an AutoFill provider (macOS 15+ shows its own
+    /// Asks macOS to turn AgentBroker on as an AutoFill provider (macOS 15+ shows its own
     /// prompt) and tells the user where things stand.
     func requestProviderEnabled() {
         ASCredentialIdentityStore.shared.getState { state in
@@ -125,12 +125,12 @@ final class AutoFillManager {
         }
     }
 
-    private static let log = Logger(subsystem: "org.pwsafe.mac", category: "autofill")
+    private static let log = Logger(subsystem: "app.agentbroker", category: "autofill")
 
     private func explainSettings() {
         let a = NSAlert()
-        a.messageText = L("Turn on Password Safe in AutoFill settings")
-        a.informativeText = L("macOS hasn't enabled Password Safe for AutoFill yet. In System Settings › General › AutoFill & Passwords, switch on Password Safe under “AutoFill from”.")
+        a.messageText = L("Turn on AgentBroker in AutoFill settings")
+        a.informativeText = L("macOS hasn't enabled AgentBroker for AutoFill yet. In System Settings › General › AutoFill & Passwords, switch on AgentBroker under “AutoFill from”.")
         a.addButton(withTitle: L("Open System Settings")); a.addButton(withTitle: L("Later"))
         if a.runModal() == .alertFirstButtonReturn {
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Passwords-Settings.extension")!)

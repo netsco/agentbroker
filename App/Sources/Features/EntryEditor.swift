@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// Add / Edit / View Entry (upstream CAddEdit_PropertySheet). Completion gets
 /// the edited entry, or nil on Cancel / Close.

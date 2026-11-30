@@ -1,6 +1,6 @@
 import AppKit
 import Combine
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// One open database: the in-memory model, its file, undo history, dirty
 /// state, locking and preference routing. Every mutation goes through

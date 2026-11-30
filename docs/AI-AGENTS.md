@@ -1,6 +1,6 @@
 # AI agent access
 
-AI agents (Claude Code, other MCP clients, scripts) can ask Password Safe for
+AI agents (Claude Code, other MCP clients, scripts) can ask AgentBroker for
 secrets. **You authorise every request in the app**, with Touch ID or your Mac
 password (the master password if neither is available).
 
@@ -10,17 +10,17 @@ password (the master password if neither is available).
    (shown with ✦ in the details pane). Nothing else can be requested.
 
 ## Using it
-The CLI is bundled at `Password Safe.app/Contents/MacOS/pwsafe-agent`.
+The CLI is bundled at `AgentBroker.app/Contents/MacOS/agentbroker-cli`.
 
-    pwsafe-agent list
-    pwsafe-agent exec --reason "deploy" --env GITHUB_TOKEN=github.com -- gh release create v1.2
-    pwsafe-agent get --reason "…" "Work.API:password"     # reveal: separate, explicit approval
+    agentbroker-cli list
+    agentbroker-cli exec --reason "deploy" --env GITHUB_TOKEN=github.com -- gh release create v1.2
+    agentbroker-cli get --reason "…" "Work.API:password"     # reveal: separate, explicit approval
 
-MCP (Claude Code): `claude mcp add password-safe -- "/Applications/Password Safe.app/Contents/MacOS/pwsafe-agent" mcp`
+MCP (Claude Code): `claude mcp add agentbroker -- "/Applications/AgentBroker.app/Contents/MacOS/agentbroker-cli" mcp`
 Tools: `list_services`, `run_with_secrets` (inject; output is redacted), `reveal_secret` (discouraged).
 
 ## Several databases open
-Requests are served from: the database the request names (`pwsafe-agent --db NAME …`,
+Requests are served from: the database the request names (`agentbroker-cli --db NAME …`,
 or the `database` argument of the MCP tools; NAME = database name or file name), else the
 **default database for AI agents** chosen in Manage › AI Agents…, else the only open
 database. With several open and neither given, the request is refused with an explanation —
@@ -62,7 +62,7 @@ The credential is the entry's password (GitHub App: the Private Key field).
 
 Hetzner Cloud has no API for creating tokens; keep its token as an ordinary entry and inject it.
 
-    pwsafe-agent exec --reason "update DNS" \
+    agentbroker-cli exec --reason "update DNS" \
       --token CLOUDFLARE_API_TOKEN=Cloudflare --perm "DNS Write" --resource example.com --ttl 10 \
       --env HCLOUD_TOKEN=Hetzner -- ./deploy.sh
 
@@ -70,7 +70,7 @@ Everything in one `exec` (or one `run_with_secrets` call: its `tokens` argument)
 in **one prompt**, which lists each secret and each token's provider, permissions, resources
 and lifetime. Rules:
 - A token source can't be requested as a secret (`get`, `--env`): only tokens from it.
-- Tokens are only for commands run by the bundled pwsafe-agent (inject), never revealed.
+- Tokens are only for commands run by the bundled agentbroker-cli (inject), never revealed.
 - Grants never cover a request with tokens: each one needs your approval.
 - The log records each mint and revocation with the provider's token id, never the value.
 
@@ -86,9 +86,9 @@ and lifetime. Rules:
 - Optional **15-minute grants** (off by default): inject only, exact same client
   executable + command + entries/fields; cleared on lock, sleep and quit;
   listed with Revoke in Manage › AI Agents… › Access.
-- The socket (`~/Library/Application Support/Password Safe/agent.sock`) is 0600 in a
+- The socket (`~/Library/Application Support/AgentBroker/agent.sock`) is 0600 in a
   0700 directory; the peer's uid must match yours; its pid and executable path and
-  ancestry (e.g. `pwsafe-agent ← node ← claude`) are shown in the prompt.
+  ancestry (e.g. `agentbroker-cli ← node ← claude`) are shown in the prompt.
 - Nothing is served while the database is locked.
 
 ## Access log
@@ -98,23 +98,23 @@ everything else, never containing secret values:
   fields, note lines) and every live minted token is masked in it, so a command line that
   had a secret expanded into it is logged as `[REDACTED]`;
 - `access-audit.jsonl` in the app-group container (signed builds) or
-  `~/Library/Application Support/Password Safe/agent-audit.jsonl` (0600), viewable,
+  `~/Library/Application Support/AgentBroker/agent-audit.jsonl` (0600), viewable,
   filterable, exportable and clearable in Manage › **Access Log…** (its own window, since it
   covers AutoFill and the browser extension too; AI Agents, Browser Extension and AutoFill
   each have a Show Access Log button);
-- mirrored to the unified log: `log stream --predicate 'subsystem == "org.pwsafe.mac.agent"'`.
+- mirrored to the unified log: `log stream --predicate 'subsystem == "app.agentbroker.agent"'`.
 Each record: time, client, process chain and pid, mode, requested refs, matched
 entries, reason, command, decision (approved/denied/locked/not-found) and how it was
 authorised.
 
-## Reading the log from pwsafe-agent
-`pwsafe-agent activity` (MCP: `read_activity`) returns the log newest first, so an agent can
-check what happened, e.g. that its token was revoked. Only the bundled pwsafe-agent can read
+## Reading the log from agentbroker-cli
+`agentbroker-cli activity` (MCP: `read_activity`) returns the log newest first, so an agent can
+check what happened, e.g. that its token was revoked. Only the bundled agentbroker-cli can read
 it, each read is itself logged, and it can be turned off in Manage › AI Agents… › Access.
 
-    pwsafe-agent activity --since 1h --event 'token-*'
-    pwsafe-agent activity --source autofill --decision denied --limit 20
-    pwsafe-agent activity --entry Cloudflare --search "id 1a2b" --json
+    agentbroker-cli activity --since 1h --event 'token-*'
+    agentbroker-cli activity --source autofill --decision denied --limit 20
+    agentbroker-cli activity --entry Cloudflare --search "id 1a2b" --json
 
 Filters (all optional, combined): `--source agent|autofill|browser`, `--decision`, `--event`
 (a trailing `*` matches a prefix), `--entry`, `--db`, `--search` (any field), `--since` /
@@ -127,5 +127,5 @@ approval prompt ("AutoFill wants to fill a login": website, entry, Touch ID/pass
 the same log record (source `autofill`). It doesn't need the entry to be on the AI-agent
 allow list (it uses the database chosen in Manage › AutoFill…), and works even when AI-agent
 access is off. In signed builds the socket lives in the app-group container
-(`~/Library/Group Containers/<TEAM>.org.pwsafe.mac/agent.sock`) with a symlink at the
+(`~/Library/Group Containers/<TEAM>.app.agentbroker/agent.sock`) with a symlink at the
 Application Support path the CLI uses.

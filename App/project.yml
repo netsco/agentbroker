@@ -1,6 +1,6 @@
-name: PasswordSafe
+name: AgentBroker
 options:
-  bundleIdPrefix: org.pwsafe.mac
+  bundleIdPrefix: app.agentbroker
   deploymentTarget:
     macOS: "14.0"
   createIntermediateGroups: true
@@ -9,16 +9,16 @@ settings:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
-    DEVELOPMENT_TEAM: "5KJQP43K75"          # set your Team ID here (or in Xcode › Signing & Capabilities)
+    DEVELOPMENT_TEAM: ""          # your Team ID: run tools/set-team.sh TEAMID, or pass DEVELOPMENT_TEAM=… to xcodebuild
     CODE_SIGN_STYLE: Automatic
     ENABLE_HARDENED_RUNTIME: YES
     SWIFT_STRICT_CONCURRENCY: minimal
     SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
 packages:
-  PasswordSafeCore:
+  AgentBrokerCore:
     path: ..
 targets:
-  PasswordSafe:
+  AgentBroker:
     type: application
     platform: macOS
     postBuildScripts:
@@ -42,38 +42,39 @@ targets:
       - path: ../Browser/extension
         type: folder
         buildPhase: resources
-      - path: ../integrations/claude-code/password-safe
+      - path: ../integrations/claude-code/agentbroker
         type: folder
         buildPhase: resources
     dependencies:
-      - package: PasswordSafeCore
-        product: PasswordSafeCore
-      - target: PasswordSafeAutoFill
+      - package: AgentBrokerCore
+        product: AgentBrokerCore
+      - target: AgentBrokerAutoFill
         embed: true
-      - target: pwsafe-agent
+      - target: agentbroker-cli
         embed: true
         copy:
           destination: executables
-      - target: pwsafe-browser-host
+      - target: agentbroker-browser-host
         embed: true
         copy:
           destination: executables
     info:
       path: Resources/Info.plist
       properties:
-        CFBundleName: Password Safe
-        CFBundleDisplayName: Password Safe
+        CFBundleName: AgentBroker
+        CFBundleDisplayName: AgentBroker
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.productivity
         NSHumanReadableCopyright: "Based on Password Safe, © 2003–2026 Rony Shapiro. Artistic License 2.0."
         NSPrincipalClass: NSApplication
-        PWSAppGroup: $(TeamIdentifierPrefix)org.pwsafe.mac
+        PWSAppGroup: $(TeamIdentifierPrefix)app.agentbroker
         CFBundleDocumentTypes:
           - CFBundleTypeName: Password Safe Database
             CFBundleTypeRole: Editor
             LSHandlerRank: Owner
             LSItemContentTypes: [org.pwsafe.psafe3, org.pwsafe.psafe4]
+            CFBundleTypeIconSystemGenerated: 1
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: org.pwsafe.psafe3
             UTTypeDescription: Password Safe Database
@@ -87,59 +88,59 @@ targets:
               public.filename-extension: [psafe4]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: org.pwsafe.mac.PasswordSafe
-        PRODUCT_NAME: Password Safe
-        CODE_SIGN_ENTITLEMENTS: Resources/PasswordSafe-signed.entitlements   # set-team.sh switches to PasswordSafe-signed.entitlements
+        PRODUCT_BUNDLE_IDENTIFIER: app.agentbroker.AgentBroker
+        PRODUCT_NAME: AgentBroker
+        CODE_SIGN_ENTITLEMENTS: Resources/AgentBroker-signed.entitlements   # set-team.sh switches to AgentBroker-signed.entitlements
         CODE_SIGN_IDENTITY: "Apple Development"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
 
-  pwsafe-agent:
+  agentbroker-cli:
     type: tool
     platform: macOS
     sources:
-      - path: ../Sources/pwsafe-agent
+      - path: ../Sources/agentbroker-cli
     dependencies:
-      - package: PasswordSafeCore
-        product: PasswordSafeCore
+      - package: AgentBrokerCore
+        product: AgentBrokerCore
     settings:
       base:
-        PRODUCT_NAME: pwsafe-agent
+        PRODUCT_NAME: agentbroker-cli
         CODE_SIGN_IDENTITY: "Apple Development"
         SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
         SKIP_INSTALL: YES
 
-  pwsafe-browser-host:
+  agentbroker-browser-host:
     type: tool
     platform: macOS
     sources:
-      - path: ../Sources/pwsafe-browser-host
+      - path: ../Sources/agentbroker-browser-host
     dependencies:
-      - package: PasswordSafeCore
-        product: PasswordSafeCore
+      - package: AgentBrokerCore
+        product: AgentBrokerCore
     settings:
       base:
-        PRODUCT_NAME: pwsafe-browser-host
+        PRODUCT_NAME: agentbroker-browser-host
         CODE_SIGN_IDENTITY: "Apple Development"
         SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
         SKIP_INSTALL: YES
 
-  PasswordSafeAutoFill:
+  AgentBrokerAutoFill:
     type: app-extension
     platform: macOS
     sources:
       - path: AutoFill
       - path: Shared
     dependencies:
-      - package: PasswordSafeCore
-        product: PasswordSafeCore
+      - package: AgentBrokerCore
+        product: AgentBrokerCore
       - sdk: AuthenticationServices.framework
     info:
       path: AutoFill/Info.plist
       properties:
-        CFBundleDisplayName: Password Safe
+        CFBundleDisplayName: AgentBroker
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        PWSAppGroup: $(TeamIdentifierPrefix)org.pwsafe.mac
+        PWSAppGroup: $(TeamIdentifierPrefix)app.agentbroker
         NSExtension:
           NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).CredentialProviderViewController
@@ -149,8 +150,8 @@ targets:
               ProvidesOneTimeCodes: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: org.pwsafe.mac.PasswordSafe.AutoFill
-        PRODUCT_NAME: PasswordSafeAutoFill
+        PRODUCT_BUNDLE_IDENTIFIER: app.agentbroker.AgentBroker.AutoFill
+        PRODUCT_NAME: AgentBrokerAutoFill
         CODE_SIGN_ENTITLEMENTS: AutoFill/AutoFill.entitlements   # set-team.sh switches to AutoFill.entitlements
         CODE_SIGN_IDENTITY: "Apple Development"
         SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated

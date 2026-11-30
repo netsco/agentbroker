@@ -66,7 +66,7 @@ private struct BrowserExtensionView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(on ? L("The browser extension is on") : L("The browser extension is off")).font(.headline)
-                        Text(on ? L("Password Safe answers requests from the extension.") : L("Turn it on before installing the extension."))
+                        Text(on ? L("AgentBroker answers requests from the extension.") : L("Turn it on before installing the extension."))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -112,9 +112,9 @@ private struct BrowserExtensionView: View {
             copyButton(folder.path, label: L("Copy Folder Path"))
             Button(L("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
         }
-        step(4, L("Pin it to the toolbar"), detail: L("Click the puzzle-piece icon and the pin next to **Password Safe**."))
-        step(5, L("Check it"), detail: String(format: L("The extension's ID should be **%@**. Then click into a login field: a small Password Safe button appears in it."), BrowserExtensionSetup.extensionID))
-        note(L("The folder is inside the Password Safe app, so other programs can't change the extension and app updates update it; click the reload arrow on the extension's card afterwards. If you loaded it from another folder before, remove that one and load this folder instead."))
+        step(4, L("Pin it to the toolbar"), detail: L("Click the puzzle-piece icon and the pin next to **AgentBroker**."))
+        step(5, L("Check it"), detail: String(format: L("The extension's ID should be **%@**. Then click into a login field: a small AgentBroker button appears in it."), BrowserExtensionSetup.extensionID))
+        note(L("The folder is inside the AgentBroker app, so other programs can't change the extension and app updates update it; click the reload arrow on the extension's card afterwards. If you loaded it from another folder before, remove that one and load this folder instead."))
     }
 
     @ViewBuilder private var firefoxSteps: some View {
@@ -128,7 +128,7 @@ private struct BrowserExtensionView: View {
             Button(L("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([folder.appendingPathComponent("manifest.json")]) }
         }
         step(3, L("Allow it on websites"), detail: L("If Firefox asks, allow the extension to access websites (needed to show the button in login fields)."))
-        step(4, L("Check it"), detail: L("Click into a login field: a small Password Safe button appears in it."))
+        step(4, L("Check it"), detail: L("Click into a login field: a small AgentBroker button appears in it."))
         note(L("Firefox removes temporary add-ons when it quits, so repeat step 2 after restarting Firefox. To keep it installed, use Firefox Developer Edition or Nightly with xpinstall.signatures.required set to false in about:config, or have the add-on signed by Mozilla."))
     }
 

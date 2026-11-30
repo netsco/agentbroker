@@ -1,5 +1,5 @@
 import AppKit
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// Menu bar mirroring the Windows menus (PasswordSafe2.rc2), with macOS
 /// conventions where they clash: ⌘C/⌘A/⌘Q keep their system meanings, so
@@ -37,19 +37,19 @@ enum MainMenu {
     static var app: AppController { AppController.shared }
 
     static func appMenu() -> NSMenu {
-        let m = NSMenu(title: "Password Safe")
-        m.addItem(item("About Password Safe", #selector(AppController.showAbout(_:)), target: app))
+        let m = NSMenu(title: "AgentBroker")
+        m.addItem(item("About AgentBroker", #selector(AppController.showAbout(_:)), target: app))
         m.addItem(.separator())
         m.addItem(item("Options…", #selector(AppController.showOptionsNoDB(_:)), ",", target: app))
         m.addItem(.separator())
         let services = NSMenu(title: L("Services")); NSApp.servicesMenu = services
         let si = NSMenuItem(title: L("Services"), action: nil, keyEquivalent: ""); si.submenu = services; m.addItem(si)
         m.addItem(.separator())
-        m.addItem(item("Hide Password Safe", #selector(NSApplication.hide(_:)), "h"))
+        m.addItem(item("Hide AgentBroker", #selector(NSApplication.hide(_:)), "h"))
         m.addItem(item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]))
         m.addItem(item("Show All", #selector(NSApplication.unhideAllApplications(_:))))
         m.addItem(.separator())
-        m.addItem(item("Quit Password Safe", #selector(NSApplication.terminate(_:)), "q"))
+        m.addItem(item("Quit AgentBroker", #selector(NSApplication.terminate(_:)), "q"))
         return m
     }
 
@@ -76,7 +76,7 @@ enum MainMenu {
         ex.delegate = ExportMenuDelegate.shared
         ex.addItem(item("Plain Text (tab separated)…", #selector(MainWindowController.exportText(_:))))
         ex.addItem(item("XML Format…", #selector(MainWindowController.exportXML(_:))))
-        ex.addItem(item("Filtered entries to Password Safe…", #selector(MainWindowController.exportFilteredDB(_:))))
+        ex.addItem(item("Filtered entries to AgentBroker…", #selector(MainWindowController.exportFilteredDB(_:))))
         m.addItem(sub(ex))
         let im = NSMenu(title: L("Import From"))
         im.addItem(item("Plain Text…", #selector(MainWindowController.importText(_:))))
@@ -205,8 +205,8 @@ enum MainMenu {
 
     static func helpMenu() -> NSMenu {
         let m = NSMenu(title: L("Help"))
-        m.addItem(item("Password Safe Help", #selector(AppController.showHelp(_:)), "?", target: app))
-        m.addItem(item("Visit Password Safe website", #selector(AppController.visitWebsite(_:)), target: app))
+        m.addItem(item("AgentBroker Help", #selector(AppController.showHelp(_:)), "?", target: app))
+        m.addItem(item("Visit the Password Safe Project Website", #selector(AppController.visitWebsite(_:)), target: app))
         NSApp.helpMenu = m
         return m
     }

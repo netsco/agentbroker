@@ -1,6 +1,6 @@
 import AuthenticationServices
 import SwiftUI
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// AutoFill credential provider: Safari and native apps ask this extension for
 /// logins (Chrome and Edge on macOS use their own password managers instead).
@@ -216,14 +216,14 @@ final class PickerModel: ObservableObject {
 
     func tryBiometricUnlock() {
         guard db == nil, let id = fileUUID,
-              let p = AutoFillShared.loadPassphrase(for: id, reason: NSLocalizedString("unlock Password Safe to fill a password", comment: "")) else { return }
+              let p = AutoFillShared.loadPassphrase(for: id, reason: NSLocalizedString("unlock AgentBroker to fill a password", comment: "")) else { return }
         unlockMethod = "touch-id"
         unlock(p)
     }
 
     func unlock(_ pass: String) {
         guard let u = AutoFillShared.mirrorURL, let data = try? Data(contentsOf: u) else {
-            error = NSLocalizedString("AutoFill isn't set up. Open Password Safe › Options › System and enable AutoFill for a database.", comment: "")
+            error = NSLocalizedString("AutoFill isn't set up. Open AgentBroker › Options › System and enable AutoFill for a database.", comment: "")
             return
         }
         do {
@@ -291,7 +291,7 @@ struct PickerView: View {
         HStack(alignment: .center, spacing: 14) {
             Image(nsImage: Self.appIcon).resizable().frame(width: 48, height: 48)
             VStack(alignment: .leading, spacing: 4) {
-                Text(NSLocalizedString("Approve in Password Safe", comment: "")).font(.headline)
+                Text(NSLocalizedString("Approve in AgentBroker", comment: "")).font(.headline)
                 Text(model.pendingName.isEmpty ? model.hosts.joined(separator: ", ") : model.pendingName)
                     .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 HStack(spacing: 6) {
@@ -311,7 +311,7 @@ struct PickerView: View {
             HStack(spacing: 10) {
                 Image(nsImage: Self.appIcon).resizable().frame(width: 32, height: 32)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Password Safe").font(.headline)
+                    Text("AgentBroker").font(.headline)
                     if !model.hosts.isEmpty {
                         Text(model.hosts.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
                     }
@@ -323,7 +323,7 @@ struct PickerView: View {
                 searchField
                 if !model.error.isEmpty { Text(model.error).foregroundStyle(.red).font(.caption) }
                 else if model.waiting {
-                    Text(NSLocalizedString("Approve the request in Password Safe…", comment: "")).font(.caption).foregroundStyle(.secondary)
+                    Text(NSLocalizedString("Approve the request in AgentBroker…", comment: "")).font(.caption).foregroundStyle(.secondary)
                 }
                 let searching = model.search.trimmingCharacters(in: .whitespaces).count >= 2
                 let shown = searching ? model.searchResults : list

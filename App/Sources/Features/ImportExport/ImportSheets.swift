@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// "Import Text Settings" (IDD_IMPORT_TEXT) and "Import XML Settings" (IDD_IMPORT_XML).
 struct ImportSettings {

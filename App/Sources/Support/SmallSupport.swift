@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import PasswordSafeCore
+import AgentBrokerCore
 
 extension AppDelegate {
     // Toolbar items with a nil target reach the app delegate through the responder chain.
@@ -155,7 +155,7 @@ enum HelpSupport {
 enum AboutPanel {
     static func show() {
         NSApp.orderFrontStandardAboutPanel(options: [
-            .credits: NSAttributedString(string: L("A native macOS version of Password Safe, compatible with Password Safe V3 databases.\nBased on Password Safe by Rony Shapiro and contributors (pwsafe.org), licensed under the Artistic License 2.0.")),
+            .credits: NSAttributedString(string: L("A password manager for people and AI agents, compatible with Password Safe V3 databases.\nBased on Password Safe by Rony Shapiro and contributors (pwsafe.org), licensed under the Artistic License 2.0.")),
         ])
     }
 }
@@ -168,7 +168,7 @@ enum StartPanel {
         if wc == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 420),
                              styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
-            w.title = "Password Safe"; w.titleVisibility = .hidden; w.titlebarAppearsTransparent = true
+            w.title = "AgentBroker"; w.titleVisibility = .hidden; w.titlebarAppearsTransparent = true
             w.isMovableByWindowBackground = true; w.isReleasedWhenClosed = false
             w.standardWindowButton(.miniaturizeButton)?.isHidden = true
             w.standardWindowButton(.zoomButton)?.isHidden = true
@@ -206,7 +206,7 @@ struct StartView: View {
         VStack(spacing: 0) {
             Spacer(minLength: 36)
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 128, height: 128)
-            Text("Password Safe").font(.system(size: 30, weight: .semibold)).padding(.top, 6)
+            Text("AgentBroker").font(.system(size: 30, weight: .semibold)).padding(.top, 6)
             Text(version).font(.callout).foregroundStyle(.secondary).padding(.top, 2)
             Spacer(minLength: 24)
             VStack(spacing: 6) {

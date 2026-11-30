@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// State behind the Add/Edit property sheet (upstream st_AE_master_data).
 @MainActor

@@ -1,7 +1,7 @@
 import AppKit
 import Combine
 import SwiftUI
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// Menu bar extra: the Windows system tray icon (SystemTray.cpp, IDR_POPTRAY).
 /// Shown when UseSystemTray is on, unless HideSystemTray is on and the
@@ -65,11 +65,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         guard let button = item?.button else { return }
         let symbol: String, tip: String
         if windows.isEmpty {
-            symbol = "key"; tip = L("Password Safe") + " — " + L("No database open")
+            symbol = "key"; tip = L("AgentBroker") + " — " + L("No database open")
         } else if windows.allSatisfy({ $0.session.isLocked }) {
-            symbol = "lock.fill"; tip = L("Password Safe") + " — " + L("Locked") + ": " + names
+            symbol = "lock.fill"; tip = L("AgentBroker") + " — " + L("Locked") + ": " + names
         } else {
-            symbol = "lock.open.fill"; tip = L("Password Safe") + ": " + names
+            symbol = "lock.open.fill"; tip = L("AgentBroker") + ": " + names
         }
         // Database ID of the frontmost database, superimposed like upstream's tray icon.
         let front = (NSApp.keyWindow?.windowController as? MainWindowController) ?? windows.first
@@ -147,9 +147,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         add(menu, L("Clear Clipboard"), #selector(clearClipboard))
         add(menu, L("Options…"), #selector(showOptions))
-        add(menu, L("About Password Safe"), #selector(showAbout))
+        add(menu, L("About AgentBroker"), #selector(showAbout))
         menu.addItem(.separator())
-        add(menu, L("Quit Password Safe"), #selector(quit))
+        add(menu, L("Quit AgentBroker"), #selector(quit))
     }
 
     @discardableResult

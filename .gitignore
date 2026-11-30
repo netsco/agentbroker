@@ -12,5 +12,5 @@ DerivedData/
 __pycache__/
 .build-*/
 App/build-*/
-App/PasswordSafe.xcodeproj/
+App/AgentBroker.xcodeproj/
 *.xcuserstate

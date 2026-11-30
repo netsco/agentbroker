@@ -8,7 +8,7 @@
 //   yubi-tool dump    <file.psafe3> <passphrase> <secret-hex>
 //
 // Not a SwiftPM target: Tests/Interop/crosscheck.py compiles it with swiftc
-// together with Sources/PasswordSafeCore.
+// together with Sources/AgentBrokerCore.
 
 import Foundation
 

@@ -3,9 +3,9 @@ import CryptoKit
 import Security
 import LocalAuthentication
 import OSLog
-import PasswordSafeCore
+import AgentBrokerCore
 
-/// Serves pwsafe-agent / MCP clients over a user-only Unix socket. Every secret
+/// Serves agentbroker-cli / MCP clients over a user-only Unix socket. Every secret
 /// request is authorised by the user in the app (Touch ID or Mac password),
 /// unless a narrowly scoped grant (opt-in) exists. Everything is audit-logged.
 @MainActor
@@ -116,10 +116,10 @@ final class AgentBridge {
         }
         if let path = AgentBridge.defaultDatabasePath {
             if let s = sessions.first(where: { $0.url?.path == path }) { return .session(s) }
-            return .error("The database chosen for AI agents (\(URL(fileURLWithPath: path).lastPathComponent)) isn't open in Password Safe.")
+            return .error("The database chosen for AI agents (\(URL(fileURLWithPath: path).lastPathComponent)) isn't open in AgentBroker.")
         }
         if sessions.count == 1 { return .session(sessions[0]) }
-        if sessions.isEmpty { return .error("No database is open in Password Safe.") }
+        if sessions.isEmpty { return .error("No database is open in AgentBroker.") }
         return .error("Several databases are open. Name one with --db (MCP: database), or ask the user to choose a default in Manage › AI Agents….")
     }
 
@@ -143,7 +143,7 @@ final class AgentBridge {
         if [.autofillList, .autofill, .autofillSearch, .autofillCreate, .autofillCode].contains(req.op) { return handleAutoFill(req, peer: peer) }
         if req.op == .activity { return handleActivity(req, peer: peer) }
         guard isEnabled else {
-            return .init(status: .denied, message: "AI agent access is turned off in Password Safe (Manage › AI Agents…).")
+            return .init(status: .denied, message: "AI agent access is turned off in AgentBroker (Manage › AI Agents…).")
         }
         let s: DatabaseSession
         switch target(for: req) {
@@ -155,21 +155,21 @@ final class AgentBridge {
         func logRecord(_ r: AuditRecord) { var r = r; r.database = s.displayName; AgentAudit.shared.record(r) }
         if s.isLocked {
             logRecord(.init(event: "request", peer: peer, req: req, decision: "locked"))
-            return .init(status: .locked, message: "The database is locked. Ask the user to unlock Password Safe.")
+            return .init(status: .locked, message: "The database is locked. Ask the user to unlock AgentBroker.")
         }
         let allowed = AgentAccess.allowedEntries(in: s)
         switch req.op {
         case .hello:
-            return .init(status: .ok, message: "Password Safe agent bridge v\(AgentProtocol.version)")
+            return .init(status: .ok, message: "AgentBroker agent bridge v\(AgentProtocol.version)")
         case .revokeTokens, .activity:
             return .init(status: .error, message: "unreachable")
         case .autofillList, .autofill, .autofillSearch, .autofillCreate, .autofillCode:
             return .init(status: .error, message: "unreachable")
         case .list:
-            // Entry names and usernames only go to our own verified pwsafe-agent (CLI or MCP).
+            // Entry names and usernames only go to our own verified agentbroker-cli (CLI or MCP).
             guard peer.isBundledAgentHelper else {
-                logRecord(.init(event: "list", peer: peer, req: req, decision: "rejected", detail: "requester is not the bundled pwsafe-agent"))
-                return .init(status: .denied, message: "Only Password Safe's pwsafe-agent can list entries.")
+                logRecord(.init(event: "list", peer: peer, req: req, decision: "rejected", detail: "requester is not the bundled agentbroker-cli"))
+                return .init(status: .denied, message: "Only AgentBroker's agentbroker-cli can list entries.")
             }
             logRecord(.init(event: "list", peer: peer, req: req, decision: "allowed"))
             return .init(status: .ok, services: allowed.map { e in
@@ -196,7 +196,7 @@ final class AgentBridge {
                 logRecord(.init(event: "request", peer: peer, req: req, decision: "rejected", detail: "autofill mode on a secrets request"))
                 return .init(status: .denied, message: "Invalid mode.")
             }
-            // "Inject" is only trustworthy when the requester is our own bundled pwsafe-agent
+            // "Inject" is only trustworthy when the requester is our own bundled agentbroker-cli
             // (verified by code identity); anything else gets the values, so it's a reveal.
             let mode: AgentProtocol.Mode = (req.mode ?? .inject) == .inject && peer.isBundledAgentHelper ? .inject : .reveal
             let generation = s.lockGeneration
@@ -213,16 +213,16 @@ final class AgentBridge {
                 // Aliases share the base's password, shortcuts all of it: check both.
                 if TokenSource.isTokenSource(c[0]) || s.db.base(of: c[0]).map(TokenSource.isTokenSource) == true {
                     logRecord(.init(event: "request", peer: peer, req: req, decision: "rejected", entries: [c[0].title], detail: "token source requested as a secret"))
-                    return .init(status: .denied, message: "\"\(c[0].title)\" is a token source: ask for a token from it (pwsafe-agent exec --token), not its stored credential.")
+                    return .init(status: .denied, message: "\"\(c[0].title)\" is a token source: ask for a token from it (agentbroker-cli exec --token), not its stored credential.")
                 }
                 resolved.append((name, ref, c[0]))
             }
-            // Tokens: only for our own pwsafe-agent running a command (inject), never revealed.
+            // Tokens: only for our own agentbroker-cli running a command (inject), never revealed.
             var tokens: [(name: String, entry: Entry, token: ResolvedToken, fingerprint: String)] = []
             if !tokenSpecs.isEmpty {
                 guard mode == .inject else {
                     logRecord(.init(event: "request", peer: peer, req: req, decision: "rejected", detail: "token requested outside inject"))
-                    return .init(status: .denied, message: "Tokens are only given to a command run by pwsafe-agent exec.")
+                    return .init(status: .denied, message: "Tokens are only given to a command run by agentbroker-cli exec.")
                 }
                 for (name, spec) in tokenSpecs.sorted(by: { $0.key < $1.key }) {
                     let c = AgentMatcher.candidates(spec.service, in: allowed).filter { e in
@@ -324,7 +324,7 @@ final class AgentBridge {
     }
 }
 
-/// The requesting process and its ancestry (e.g. pwsafe-agent ← node ← Claude), shown to the user.
+/// The requesting process and its ancestry (e.g. agentbroker-cli ← node ← Claude), shown to the user.
 nonisolated struct PeerInfo: Sendable {
     let pid: pid_t
     let executable: String
@@ -333,9 +333,9 @@ nonisolated struct PeerInfo: Sendable {
     let chainPaths: [String]
     /// Verified by code signature (audit token): our AutoFill extension, same team as this app.
     var isOurAutoFillExtension = false
-    /// Verified by code identity (audit token cdhash == the bundled helper's): our pwsafe-agent.
+    /// Verified by code identity (audit token cdhash == the bundled helper's): our agentbroker-cli.
     var isBundledAgentHelper = false
-    /// Our pwsafe-browser-host (by cdhash), started by a validly signed browser.
+    /// Our agentbroker-browser-host (by cdhash), started by a validly signed browser.
     var isBrowserHost = false
     /// That browser, e.g. "Chrome" or "Edge".
     var browserName: String?
@@ -375,9 +375,9 @@ nonisolated struct PeerInfo: Sendable {
         return found
     }
 
-    /// True if the peer is exactly the pwsafe-agent binary shipped inside this app (same code
+    /// True if the peer is exactly the agentbroker-cli binary shipped inside this app (same code
     /// directory hash), so its promise to inject rather than reveal can be trusted.
-    static func verifyBundledAgent(_ token: audit_token_t) -> Bool { verifyBundledHelper(token, named: "pwsafe-agent") }
+    static func verifyBundledAgent(_ token: audit_token_t) -> Bool { verifyBundledHelper(token, named: "agentbroker-cli") }
 
     /// True if the peer is exactly the named helper shipped in Contents/MacOS (same cdhash).
     static func verifyBundledHelper(_ token: audit_token_t, named name: String) -> Bool {
@@ -401,7 +401,7 @@ nonisolated struct PeerInfo: Sendable {
         return got == want
     }
 
-    static let autoFillBundleID = "org.pwsafe.mac.PasswordSafe.AutoFill"
+    static let autoFillBundleID = "app.agentbroker.AgentBroker.AutoFill"
 
     /// True only if the peer is validly signed as our AutoFill extension by the same team as this app.
     static func verifyAutoFillExtension(_ token: audit_token_t) -> Bool {
@@ -510,7 +510,7 @@ extension AgentBridge {
     }
 
     private func serve(_ req: AgentProtocol.Request, peer: PeerInfo, reply: @escaping @MainActor (AgentProtocol.Response) -> Void) {        if req.op == .revokeTokens {
-            // Only our own pwsafe-agent, and only with the handle it was given.
+            // Only our own agentbroker-cli, and only with the handle it was given.
             guard peer.isBundledAgentHelper, let h = req.handle else { reply(.init(status: .denied, message: "Not allowed.")); return }
             MintedTokens.shared.revoke(handle: h, why: "command finished") { reply(.init(status: .ok)) }
             return
@@ -533,7 +533,7 @@ extension AgentBridge {
         let s = p.session
         guard !AgentAuthorization.inProgress,
               let wc = AppController.shared.windows.first(where: { $0.session === s }), let w = wc.window else {
-            reply(.init(status: .denied, message: "Password Safe is busy with another request.")); return
+            reply(.init(status: .denied, message: "AgentBroker is busy with another request.")); return
         }
         AgentAuthorization.inProgress = true
         let previous = NSWorkspace.shared.frontmostApplication
@@ -615,20 +615,20 @@ extension AgentBridge {
         rec.refs = req.hosts
         if peer.isBrowserHost { rec.client = "\(peer.browserName ?? "Browser") extension" }
         guard peer.isOurAutoFillExtension || peer.isBrowserHost else {
-            rec.decision = "rejected"; rec.detail = "requester is not a signed Password Safe AutoFill component"
+            rec.decision = "rejected"; rec.detail = "requester is not a signed AgentBroker AutoFill component"
             AgentAudit.shared.record(rec)
-            return .init(status: .denied, message: "AutoFill requests are only accepted from Password Safe's own AutoFill extensions.")
+            return .init(status: .denied, message: "AutoFill requests are only accepted from AgentBroker's own AutoFill extensions.")
         }
         if peer.isBrowserHost && !Self.browserExtensionEnabled {
             rec.decision = "rejected"; rec.detail = "browser extension is turned off"
             AgentAudit.shared.record(rec)
-            return .init(status: .denied, message: "The browser extension is turned off in Password Safe (Manage › Browser Extension…).")
+            return .init(status: .denied, message: "The browser extension is turned off in AgentBroker (Manage › Browser Extension…).")
         }
         // Safari: only when AutoFill is set up (otherwise the extension unlocks its own copy).
         if peer.isOurAutoFillExtension && !autoFillEnabled { return .init(status: .locked, message: "not set up") }
         let sessions = autoFillSessions()
         guard !sessions.isEmpty else {
-            return .init(status: .locked, message: "Open and unlock a database in Password Safe.")
+            return .init(status: .locked, message: "Open and unlock a database in AgentBroker.")
         }
         let hosts = req.hosts ?? []
         // Browser requests show the full origin (scheme and port too), and warn on plain http.
@@ -683,7 +683,7 @@ extension AgentBridge {
             let writable = sessions.filter { !$0.isReadOnly }
             guard let target = writable.first else {
                 rec.decision = "failed"; rec.detail = "no writable database open"; AgentAudit.shared.record(rec)
-                return .init(status: .locked, message: "Open a database that isn't read-only in Password Safe.")
+                return .init(status: .locked, message: "Open a database that isn't read-only in AgentBroker.")
             }
             // Answered asynchronously: the Add Entry window stays open while the user edits.
             pendingCreate = PendingCreate(site: site, siteLabel: siteLabel, username: req.username ?? "", session: target,
@@ -855,7 +855,7 @@ nonisolated final class AgentConnectionHandler: @unchecked Sendable {
         var peer = PeerInfo(pid: pid)
         peer.isOurAutoFillExtension = haveToken && PeerInfo.verifyAutoFillExtension(token)
         peer.isBundledAgentHelper = haveToken && PeerInfo.verifyBundledAgent(token)
-        if haveToken && PeerInfo.verifyBundledHelper(token, named: "pwsafe-browser-host"),
+        if haveToken && PeerInfo.verifyBundledHelper(token, named: "agentbroker-browser-host"),
            let browser = PeerInfo.verifiedBrowserParent(of: pid) {
             peer.isBrowserHost = true; peer.browserName = browser
         }

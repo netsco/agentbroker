@@ -1,11 +1,11 @@
 import Foundation
 import IOKit
 import IOKit.hid
-import PasswordSafeCore
+import AgentBrokerCore
 
 // YubiKey hardware access over USB HID (IOKit). The OTP interface is a HID
 // keyboard; the protocol (feature reports, frames, CRCs, touch polling) is
-// in PasswordSafeCore's YubiOTPSession. Everything here runs on one serial
+// in AgentBrokerCore's YubiOTPSession. Everything here runs on one serial
 // background queue, never on the main thread.
 //
 // Not testable without a key. Defensive by design: every wait is bounded
@@ -56,7 +56,7 @@ nonisolated final class YubiCancelToken: @unchecked Sendable {
 
 /// Synchronous hardware operations. Call only on `YubiKeyHardware.queue`.
 nonisolated enum YubiKeyHardware {
-    static let queue = DispatchQueue(label: "org.pwsafe.mac.yubikey", qos: .userInitiated)
+    static let queue = DispatchQueue(label: "app.agentbroker.yubikey", qos: .userInitiated)
 
     static let fidoUsagePage = 0xf1d0, fidoUsage = 0x01
 

@@ -1,14 +1,14 @@
 {
   "manifest_version": 3,
-  "name": "Password Safe",
+  "name": "AgentBroker",
   "version": "1.0",
-  "description": "Fill logins from Password Safe. Every fill is approved in the Password Safe app and logged.",
+  "description": "Fill logins from AgentBroker. Every fill is approved in the AgentBroker app and logged.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA9PPDPnqou9JIJCYQqqdSWsjefljoXBBXyXzsccW5G4AIGlOGMQ6/R4vLVyTcV+XCZV026LtNCo6hBxjAD+Y5GD4050UMHoWp8o384utqZubdQvdIFojDzeJIgzdgeKBJ6XViMqLDa7ZNOY+5YsaWxpK/1QUbGY9jYmvnk+YI6yayln5vIqea1RcmEM+bfdfZ2wyDecokyFWJdfNkQcEQzjnMgr2tpOWeZGfPSIhOdsYypIRg0pdjx+6AkqwPnyL3zZLkXCTMiq5IV4BTh0Ky/MWJP7jNpc9xQ7YQLwaa5iJgRyJ2qAYTJR/EBcIqLQ8FJfjHjpxFGNKggl2aqJGBdwIDAQAB",
   "minimum_chrome_version": "116",
   "permissions": ["nativeMessaging", "activeTab"],
   "background": { "service_worker": "background.js" },
   "action": {
-    "default_title": "Password Safe",
+    "default_title": "AgentBroker",
     "default_popup": "popup.html",
     "default_icon": { "16": "icons/icon-16.png", "32": "icons/icon-32.png" }
   },

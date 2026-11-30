@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// File › Compare / Merge / Synchronize (Windows WZ* wizard, CompareResultsDlg,
 /// AdvancedDlg) and Edit › Compare entries (ShowCompareDlg / CompareWithSelectDlg).

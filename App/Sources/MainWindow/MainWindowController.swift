@@ -1,7 +1,7 @@
 import AppKit
 import Combine
 import SwiftUI
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// Main window: tree/list of entries (NSOutlineView), toolbar, find bar and
 /// status bar, mirroring the Windows main window. One window per database.
@@ -58,7 +58,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // Small enough for a narrow side-by-side layout; extra toolbar buttons go into the » menu.
         w.minSize = NSSize(width: 460, height: 360)
         w.titlebarSeparatorStyle = .line
-        w.setFrameAutosaveName("PasswordSafeMain")
+        w.setFrameAutosaveName("AgentBrokerMain")
         w.tabbingMode = .disallowed
         super.init(window: w)
         w.delegate = self
@@ -75,7 +75,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         reload()
         expandInitially()
         installEntryShortcutMonitor()
-        if !w.setFrameUsingName("PasswordSafeMain") { w.center() }
+        if !w.setFrameUsingName("AgentBrokerMain") { w.center() }
         NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: scroll).sink { [weak self] _ in self?.fitTreeColumn() }.store(in: &cancellables)
         scroll.postsFrameChangedNotifications = true
     }
@@ -145,7 +145,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // (490), otherwise the divider can't be dragged.
         split.setHoldingPriority(.init(250), forSubviewAt: 0)
         split.setHoldingPriority(.init(260), forSubviewAt: 1)
-        split.autosaveName = "PasswordSafeSplit"
+        split.autosaveName = "AgentBrokerSplit"
         detailHost.isHidden = !AppPrefs.shared.boolDefault("ShowDetailPane", true)
 
         let bannerView = NSHostingView(rootView: V4Banner { [weak self] in self?.convertToV3(nil) })

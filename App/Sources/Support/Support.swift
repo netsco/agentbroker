@@ -1,5 +1,5 @@
 import AppKit
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// Application-class preferences (upstream ptApplication), stored in
 /// UserDefaults under upstream's names with upstream's defaults.

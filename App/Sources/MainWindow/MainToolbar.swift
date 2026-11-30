@@ -39,7 +39,7 @@ final class MainToolbar: NSObject, NSToolbarDelegate {
     static var delegates: [ObjectIdentifier: MainToolbar] = [:]
 
     static func make(owner: MainWindowController) -> NSToolbar {
-        let t = NSToolbar(identifier: "PasswordSafeMain.v2")
+        let t = NSToolbar(identifier: "AgentBrokerMain.v2")
         let d = MainToolbar(); d.owner = owner
         delegates[ObjectIdentifier(owner)] = d
         t.delegate = d

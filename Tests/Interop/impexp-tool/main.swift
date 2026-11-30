@@ -3,7 +3,7 @@
 // importxml/importkpcsv/importkptxt (see Oracle/src/pwsoracle.cpp).
 //
 // Not a SwiftPM target: Tests/Interop/crosscheck.py compiles it with swiftc
-// together with Sources/PasswordSafeCore into a temp directory.
+// together with Sources/AgentBrokerCore into a temp directory.
 
 import Foundation
 

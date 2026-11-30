@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import PasswordSafeCore
+import AgentBrokerCore
 
 // MARK: - Authentication Code (IDD_DISPLAY_AUTH_CODE)
 

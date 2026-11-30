@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// Right-hand detail pane: the selected entry's fields with copy/reveal/open actions.
 @MainActor

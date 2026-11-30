@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// The first page of the Windows export wizard (IDD_WZSELECTDB for exports):
 /// current master password, the advanced-options switch, the notes line

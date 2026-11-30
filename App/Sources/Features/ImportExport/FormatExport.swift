@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// File › Export To › Password Safe V4 (experimental) / V1.x / V2
 /// (upstream DboxMain::OnExportVx). As the V3 export sheet: the current
@@ -68,7 +68,7 @@ extension MainWindowController {
         guard let doc = session.document else { return }
         var rpt = ImpExpReport()
         rpt.start("Export DB", database: session.url?.path ?? "")
-        rpt.line(String(format: L("%@ file being exported: %@"), "Password Safe " + target.name, choice.url.path))
+        rpt.line(String(format: L("%@ file being exported: %@"), "AgentBroker " + target.name, choice.url.path))
         rpt.line()
         var failed = false
         var exported: [Entry] = []

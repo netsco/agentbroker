@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// Watches for an inserted YubiKey while a dialog that uses it is open
 /// (upstream polls from a timer in each such dialog: CYubiMixin::YubiPoll).

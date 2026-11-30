@@ -21,13 +21,13 @@ OUT = os.path.join(ROOT, "App", "Resources", "help")
 
 # (output dir ("" = English root), upstream dir, legacy code page, title, back-link label)
 SETS = [
-    ("", "default", "cp1252", "Password Safe Help", "Contents"),
-    ("de", "pwsafeDE", "cp1252", "Password Safe Hilfe", "Inhalt"),
-    ("es", "pwsafeES", "cp1252", "Ayuda de Password Safe", "Contenido"),
-    ("fr", "pwsafeFR", "cp1252", "Aide de Password Safe", "Sommaire"),
-    ("ru", "pwsafeRU", "cp1251", "Справка Password Safe", "Содержание"),
-    ("sk", "pwsafeSK", "cp1250", "Pomocník Password Safe", "Obsah"),
-    ("zh-Hans", "pwsafeZH", "gbk", "Password Safe 帮助", "目录"),
+    ("", "default", "cp1252", "AgentBroker Help", "Contents"),
+    ("de", "pwsafeDE", "cp1252", "AgentBroker Hilfe", "Inhalt"),
+    ("es", "pwsafeES", "cp1252", "Ayuda de AgentBroker", "Contenido"),
+    ("fr", "pwsafeFR", "cp1252", "Aide de AgentBroker", "Sommaire"),
+    ("ru", "pwsafeRU", "cp1251", "Справка AgentBroker", "Содержание"),
+    ("sk", "pwsafeSK", "cp1250", "Pomocník AgentBroker", "Obsah"),
+    ("zh-Hans", "pwsafeZH", "gbk", "AgentBroker 帮助", "目录"),
 ]
 # pwsafePL is skipped: its html/ folder holds only images (pages were never committed).
 LANG_NAMES = {"de": "Deutsch", "es": "Español", "fr": "Français (old version 2 help)", "ru": "Русский",

@@ -1,6 +1,6 @@
 // Client for the app's request bridge (used by the AutoFill extension).
 import Foundation
-import PasswordSafeCore
+import AgentBrokerCore
 
 nonisolated enum BridgeClient {
     /// Socket in the shared container (the sandboxed extension can't reach Application Support).

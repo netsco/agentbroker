@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// File › Properties (Windows IDD_PROPERTIES / CProperties, PWScore::GetDBProperties).
 /// The database name and description are editable; OK saves them via `session.perform`.

@@ -1,21 +1,21 @@
-// Password Safe extension — background service worker.
+// AgentBroker extension — background service worker.
 //
-// The only part that talks to Password Safe (through the native host). The site a request
+// The only part that talks to AgentBroker (through the native host). The site a request
 // is for always comes from the browser (sender.origin / the active tab), never from what a
 // page or content script says, and filled values go back only to the frame that asked.
 
 const api = globalThis.browser ?? chrome;   // Firefox: browser.* (promises)
-const HOST = "org.pwsafe.mac.browser";
+const HOST = "app.agentbroker.browser";
 let nextID = 1;
 
-/** One request to Password Safe over a native port (kept open while the user approves). */
+/** One request to AgentBroker over a native port (kept open while the user approves). */
 function ask(message) {
   return new Promise((resolve) => {
     let port;
     try {
       port = api.runtime.connectNative(HOST);
     } catch (e) {
-      resolve({ status: "error", message: "Password Safe isn't set up for this browser. Open Password Safe › Manage › Browser Extension…" });
+      resolve({ status: "error", message: "AgentBroker isn't set up for this browser. Open AgentBroker › Manage › Browser Extension…" });
       return;
     }
     const id = nextID++;
@@ -27,8 +27,8 @@ function ask(message) {
       if (done) return;
       const err = api.runtime.lastError && api.runtime.lastError.message;
       resolve({ status: "error", message: err && /not found|forbidden/i.test(err)
-        ? "Password Safe isn't set up for this browser. Open Password Safe › Manage › Browser Extension…"
-        : "Password Safe didn't answer. Is it running?" });
+        ? "AgentBroker isn't set up for this browser. Open AgentBroker › Manage › Browser Extension…"
+        : "AgentBroker didn't answer. Is it running?" });
     });
     port.postMessage({ ...message, id });
   });
@@ -83,7 +83,7 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     // From the toolbar popup: act on the active tab's top frame.
     api.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
       const o = tab && originOf(tab.url);
-      if (!o) { sendResponse({ status: "error", message: "Password Safe only fills logins on web pages." }); return; }
+      if (!o) { sendResponse({ status: "error", message: "AgentBroker only fills logins on web pages." }); return; }
       if (msg.type === "site") { sendResponse({ status: "ok", origin: o }); return; }
       handle(msg, tab.id, 0, o).then(sendResponse);
     });
@@ -91,7 +91,7 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   } else {
     return false;
   }
-  if (!origin) { sendResponse({ status: "error", message: "Password Safe only fills logins on web pages." }); return false; }
+  if (!origin) { sendResponse({ status: "error", message: "AgentBroker only fills logins on web pages." }); return false; }
   handle(msg, tabId, frameId, origin).then(sendResponse);
   return true;   // keep the channel open for the async reply
 });

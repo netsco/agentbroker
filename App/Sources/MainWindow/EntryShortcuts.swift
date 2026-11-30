@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// Per-entry keyboard shortcuts (upstream KBSHORTCUT, 0x19): value = (PWS modifiers << 16) | key,
 /// key being '0'–'9' / 'A'–'Z' (Windows virtual-key codes equal ASCII for these).

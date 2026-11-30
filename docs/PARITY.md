@@ -172,12 +172,12 @@ System: [ ] menu bar extra (tray) on/off; recent entries N; MRU N; MRU on File m
 - [x] Quick Find: global-hotkey search panel across unlocked databases
 
 ## AI agent access (macOS-only addition) — see docs/AI-AGENTS.md
-- [x] pwsafe-agent CLI (list / exec inject / get reveal), bundled in the app
+- [x] agentbroker-cli CLI (list / exec inject / get reveal), bundled in the app
 - [x] MCP server (list_services, run_with_secrets, reveal_secret)
 - [x] Per-request authorisation prompt + Touch ID/password; optional scoped 15-min grants (off by default)
 - [x] Per-entry allow list; separate audit log (JSONL + unified log) with viewer/export
 - [~] Approve path needs a human (Touch ID) — verified: list, prompt, deny, audit, MCP handshake
 - [x] Access log shared with AutoFill (fills, cancels, failed unlocks, enable/disable)
 - [x] Token sources: short-lived tokens minted per command (Cloudflare, Linode, GitHub App, OAuth 2), revoked afterwards
-- [x] Access Log window (Manage › Access Log…); `pwsafe-agent activity` / MCP `read_activity` with filters
+- [x] Access Log window (Manage › Access Log…); `agentbroker-cli activity` / MCP `read_activity` with filters
 - [x] Records are masked for secrets before they are written

@@ -7,7 +7,7 @@ import Security
 /// Apple Watch), never synced. Keyed by the database file's path.
 @MainActor
 enum SavedUnlock {
-    private static let service = "org.pwsafe.mac.unlock"
+    private static let service = "app.agentbroker.unlock"
     /// Stored with each item: which protection it was saved with, so an update keeps it.
     private static let touchIDMarker = "touchid"
     private static let presenceMarker = "presence"
@@ -71,7 +71,7 @@ enum SavedUnlock {
         default: useTouchID = biometrics || hasTouchIDHardware
         }
         guard !useTouchID || biometrics else {
-            throw NSError(domain: "PasswordSafe", code: 2, userInfo: [NSLocalizedDescriptionKey:
+            throw NSError(domain: "AgentBroker", code: 2, userInfo: [NSLocalizedDescriptionKey:
                 L("Touch ID isn't available right now, so the saved password wasn't changed. Try again when Touch ID is available.")])
         }
         var err: Unmanaged<CFError>?
@@ -83,7 +83,7 @@ enum SavedUnlock {
         q[kSecValueData as String] = Data(passphrase.utf8)
         q[kSecAttrAccessControl as String] = ac
         q[kSecAttrGeneric as String] = Data((useTouchID ? touchIDMarker : presenceMarker).utf8)
-        q[kSecAttrLabel as String] = "Password Safe: " + url.lastPathComponent
+        q[kSecAttrLabel as String] = "AgentBroker: " + url.lastPathComponent
         // Add under a temporary name first, so a failure leaves the old item in place.
         var staged = q; staged[kSecAttrAccount as String] = k + "#new"
         SecItemDelete(query(k + "#new") as CFDictionary)

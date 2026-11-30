@@ -1,11 +1,11 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// File › Export To / Import From, and the entry/group export commands
 /// (upstream DboxMain::OnExport* / OnImport* in MainFile.cpp). The work is done
-/// by PasswordSafeCore's ImportExport; this file runs the dialogs and reports.
+/// by AgentBrokerCore's ImportExport; this file runs the dialogs and reports.
 @MainActor enum ImportExport {
     // MARK: Entry points
 

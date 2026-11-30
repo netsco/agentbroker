@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// Manage › YubiKey… (Windows CYubiCfgDlg, IDD_YUBIKEY "YubiKey Configuration"):
 /// shows the inserted key's serial number and the database's YubiKey secret,
@@ -31,7 +31,7 @@ struct YubiConfigView: View {
     @State private var serial = ""
     @State private var secret: [UInt8]?
     @State private var hidden = true
-    @State private var status = L("YubiKey for PasswordSafe can be purchased at https://www.yubico.com/works-with-yubikey/catalog/password-safe/")
+    @State private var status = L("YubiKey for AgentBroker can be purchased at https://www.yubico.com/works-with-yubikey/catalog/agentbroker/")
     @State private var statusIsError = false
     @State private var busy = false
     @State private var wasPresent: Bool?

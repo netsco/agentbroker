@@ -477,7 +477,7 @@
         }
       }
     },
-    "A native macOS version of Password Safe, compatible with Password Safe V3 databases.\nBased on Password Safe by Rony Shapiro and contributors (pwsafe.org), licensed under the Artistic License 2.0.": {
+    "A native macOS version of AgentBroker, compatible with Password Safe V3 databases.\nBased on Password Safe by Rony Shapiro and contributors (pwsafe.org), licensed under the Artistic License 2.0.": {
       "extractionState": "manual"
     },
     "Add Entry": {
@@ -1063,7 +1063,7 @@
         }
       }
     },
-    "Always keep Password Safe on top": {
+    "Always keep AgentBroker on top": {
       "extractionState": "manual",
       "localizations": {
         "ar": {
@@ -1081,73 +1081,73 @@
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Behold altid Password Safe øverst"
+            "value": "Behold altid AgentBroker øverst"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Password Safe immer im Vordergrund"
+            "value": "AgentBroker immer im Vordergrund"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mantener Password Safe siempre visible"
+            "value": "Mantener AgentBroker siempre visible"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Garder PasswordSafe au-dessus"
+            "value": "Garder AgentBroker au-dessus"
           }
         },
         "hu": {
           "stringUnit": {
             "state": "translated",
-            "value": "A Password Safe mindig legyen látható"
+            "value": "A AgentBroker mindig legyen látható"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mantieni PasswordSafe sempre in primo piano"
+            "value": "Mantieni AgentBroker sempre in primo piano"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Password Safe를 항상 위에 표시"
+            "value": "AgentBroker를 항상 위에 표시"
           }
         },
         "lv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vienmēr turēt Password Safe augšpusē"
+            "value": "Vienmēr turēt AgentBroker augšpusē"
           }
         },
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Houd Password Safe altijd in zicht"
+            "value": "Houd AgentBroker altijd in zicht"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Password Safe zawsze na wierzchu"
+            "value": "AgentBroker zawsze na wierzchu"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Manter sempre o Password Safe no topo"
+            "value": "Manter sempre o AgentBroker no topo"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Располагать Password Safe поверх всех окон"
+            "value": "Располагать AgentBroker поверх всех окон"
           }
         },
         "sk": {
@@ -1159,25 +1159,25 @@
         "sl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vedno ohrani Password Safe na vrhu"
+            "value": "Vedno ohrani AgentBroker na vrhu"
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Visa alltid Password Safe överst"
+            "value": "Visa alltid AgentBroker överst"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Password Safe'i her zaman üstte tut"
+            "value": "AgentBroker'i her zaman üstte tut"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "总是保持 Password Safe 窗口最前"
+            "value": "总是保持 AgentBroker 窗口最前"
           }
         }
       }
@@ -9996,7 +9996,7 @@
         }
       }
     },
-    "Hide Password Safe from screen capture and related apps.": {
+    "Hide AgentBroker from screen capture and related apps.": {
       "extractionState": "manual",
       "localizations": {
         "ar": {
@@ -10008,19 +10008,19 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skrýt Password Safe před snímáním obrazovky a souvisejícími aplikacemi."
+            "value": "Skrýt AgentBroker před snímáním obrazovky a souvisejícími aplikacemi."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skjul Password Safe fra skærmoptagelse og relaterede apps."
+            "value": "Skjul AgentBroker fra skærmoptagelse og relaterede apps."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Password Safe vor Bildschirmaufnahmen und verwandten Anwendungen schützen."
+            "value": "AgentBroker vor Bildschirmaufnahmen und verwandten Anwendungen schützen."
           }
         },
         "es": {
@@ -10032,19 +10032,19 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cachez Password Safe de la capture d’écran et des applications associées."
+            "value": "Cachez AgentBroker de la capture d’écran et des applications associées."
           }
         },
         "hu": {
           "stringUnit": {
             "state": "translated",
-            "value": "A Password Safe elrejtése a képernyőrögzítés és a kapcsolódó alkalmazások elől."
+            "value": "A AgentBroker elrejtése a képernyőrögzítés és a kapcsolódó alkalmazások elől."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nascondi Password Safe dalla cattura schermo e dalle app correlate."
+            "value": "Nascondi AgentBroker dalla cattura schermo e dalle app correlate."
           }
         },
         "lv": {
@@ -10056,7 +10056,7 @@
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Verberg Password Safe voor schermopname en gerelateerde apps."
+            "value": "Verberg AgentBroker voor schermopname en gerelateerde apps."
           }
         },
         "pl": {
@@ -10068,31 +10068,31 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ocultar o Password Safe da captura de tela e aplicativos relacionados."
+            "value": "Ocultar o AgentBroker da captura de tela e aplicativos relacionados."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Скрывать окна Password Safe при захвате экрана (скриншоты, запись видео, RDP, ...)."
+            "value": "Скрывать окна AgentBroker при захвате экрана (скриншоты, запись видео, RDP, ...)."
           }
         },
         "sk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skry Password Safe pred snímaním obrazovky a podobnými aplikáciami."
+            "value": "Skry AgentBroker pred snímaním obrazovky a podobnými aplikáciami."
           }
         },
         "sl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skrij Password Safe pred zajemom enkranske slike in povezanih aplikacij."
+            "value": "Skrij AgentBroker pred zajemom enkranske slike in povezanih aplikacij."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dölj Password Safe från skärmkopiering och relaterade appar."
+            "value": "Dölj AgentBroker från skärmkopiering och relaterade appar."
           }
         },
         "tr": {
@@ -10338,103 +10338,103 @@
         }
       }
     },
-    "If unchecked, you will be prompted to save changes upon exiting Password Safe.": {
+    "If unchecked, you will be prompted to save changes upon exiting AgentBroker.": {
       "extractionState": "manual",
       "localizations": {
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "إذا لم يتم تحديده ، فستتم مطالبتك بحفظ التغييرات عند الخروج من Password Safe."
+            "value": "إذا لم يتم تحديده ، فستتم مطالبتك بحفظ التغييرات عند الخروج من AgentBroker."
           }
         },
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pokud není zaškrtnuto, budete při ukončení aplikace Password Safe vyzváni k uložení změn."
+            "value": "Pokud není zaškrtnuto, budete při ukončení aplikace AgentBroker vyzváni k uložení změn."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hvis afkrydsningsfeltet ikke er markeret, bliver du bedt om at gemme ændringer, når du afslutter Password Safe."
+            "value": "Hvis afkrydsningsfeltet ikke er markeret, bliver du bedt om at gemme ændringer, når du afslutter AgentBroker."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wenn deaktiviert, werden Sie beim Beenden von Password Safe zum Speichern von Änderungen aufgefordert."
+            "value": "Wenn deaktiviert, werden Sie beim Beenden von AgentBroker zum Speichern von Änderungen aufgefordert."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Si no está marcada, se le pedirá que guarde los cambios al salir de Password Safe."
+            "value": "Si no está marcada, se le pedirá que guarde los cambios al salir de AgentBroker."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Si non sélectionné vous serez offert de sauvegarder les changements lors de la fermeture de Password Safe."
+            "value": "Si non sélectionné vous serez offert de sauvegarder les changements lors de la fermeture de AgentBroker."
           }
         },
         "hu": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ha nincs bejelölve, a rendszer kéri, hogy mentse el a változtatásokat, amikor kilép a Password Safe funkcióból."
+            "value": "Ha nincs bejelölve, a rendszer kéri, hogy mentse el a változtatásokat, amikor kilép a AgentBroker funkcióból."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Se l'opzione è deselezionata, ti verrà chiesto di salvare le modifiche all'uscita da PasswordSafe."
+            "value": "Se l'opzione è deselezionata, ti verrà chiesto di salvare le modifiche all'uscita da AgentBroker."
           }
         },
         "lv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ja nav atzīmēts, jums tiks piedāvāts saglabāt izmaiņas, izejot no Password Safe."
+            "value": "Ja nav atzīmēts, jums tiks piedāvāts saglabāt izmaiņas, izejot no AgentBroker."
           }
         },
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Als uitgevinkt zal u gevraagd worden om wijzigingen op te slaan voordat u Password Safe verlaat."
+            "value": "Als uitgevinkt zal u gevraagd worden om wijzigingen op te slaan voordat u AgentBroker verlaat."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jeśli nie jest zaznaczona, zostanie wyświetlony monit o zapisanie zmian po wyjściu Password Safe."
+            "value": "Jeśli nie jest zaznaczona, zostanie wyświetlony monit o zapisanie zmian po wyjściu AgentBroker."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Se desmarcado, você será solicitado a salvar as alterações ao sair do Password Safe."
+            "value": "Se desmarcado, você será solicitado a salvar as alterações ao sair do AgentBroker."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Если не выбрано, перед выходом из Password Safe будет выведен запрос на сохранение изменений."
+            "value": "Если не выбрано, перед выходом из AgentBroker будет выведен запрос на сохранение изменений."
           }
         },
         "sk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ak je nezaškrtnuté, bude zobrazená výzva na uloženie zmien pri ukončení Password Safe."
+            "value": "Ak je nezaškrtnuté, bude zobrazená výzva na uloženie zmien pri ukončení AgentBroker."
           }
         },
         "sl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Če ni izbrano, boste pozvani, da shranite spremembe ob izhodu iz Password Safe."
+            "value": "Če ni izbrano, boste pozvani, da shranite spremembe ob izhodu iz AgentBroker."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Om avmarkerat, kommer Du att bli ombedd att spara ändringar vid avslut av Password Safe."
+            "value": "Om avmarkerat, kommer Du att bli ombedd att spara ändringar vid avslut av AgentBroker."
           }
         },
         "tr": {
@@ -10446,7 +10446,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "若取消勾选，则你将会在退出 Password Safe 时提示保存更改."
+            "value": "若取消勾选，则你将会在退出 AgentBroker 时提示保存更改."
           }
         }
       }
@@ -18051,7 +18051,7 @@
     "Run command copied": {
       "extractionState": "manual"
     },
-    "Safari, Chrome and other apps will be able to offer logins from this database. An encrypted copy is kept for the AutoFill extension; usernames and websites (not passwords) are shared with macOS so it can suggest them. Then turn on Password Safe in System Settings › General › AutoFill & Passwords.": {
+    "Safari, Chrome and other apps will be able to offer logins from this database. An encrypted copy is kept for the AutoFill extension; usernames and websites (not passwords) are shared with macOS so it can suggest them. Then turn on AgentBroker in System Settings › General › AutoFill & Passwords.": {
       "extractionState": "manual"
     },
     "Safety Archive": {
@@ -20694,7 +20694,7 @@
         }
       }
     },
-    "Start Password Safe at Login": {
+    "Start AgentBroker at Login": {
       "extractionState": "manual",
       "localizations": {
         "ar": {
@@ -20718,7 +20718,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Starten Sie Password Safe bei der Anmeldung"
+            "value": "Starten Sie AgentBroker bei der Anmeldung"
           }
         },
         "es": {
@@ -20730,7 +20730,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Démarrer Password Safe à la connexion"
+            "value": "Démarrer AgentBroker à la connexion"
           }
         },
         "hu": {
@@ -20742,7 +20742,7 @@
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Avvia Password Safe all'accesso"
+            "value": "Avvia AgentBroker all'accesso"
           }
         },
         "lv": {
@@ -20772,25 +20772,25 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Запускать Password Safe при входе в систему"
+            "value": "Запускать AgentBroker при входе в систему"
           }
         },
         "sk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Spustiť Password Safe pri prihlásení"
+            "value": "Spustiť AgentBroker pri prihlásení"
           }
         },
         "sl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ob prijavi zaženi Password Safe"
+            "value": "Ob prijavi zaženi AgentBroker"
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Starta Password Safe vid inloggning"
+            "value": "Starta AgentBroker vid inloggning"
           }
         },
         "tr": {
@@ -20802,7 +20802,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "登录时启动 Password Safe"
+            "value": "登录时启动 AgentBroker"
           }
         }
       }

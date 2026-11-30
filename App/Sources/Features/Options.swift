@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import SwiftUI
 import ServiceManagement
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// Manage › Options (Windows COptions_PropertySheet): one Settings window with
 /// the same seven tabs. Like Windows, changes are buffered and applied on OK;

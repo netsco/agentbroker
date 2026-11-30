@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import SwiftUI
 import UniformTypeIdentifiers
-import PasswordSafeCore
+import AgentBrokerCore
 
 // MARK: - Active filter (per session)
 

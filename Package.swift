@@ -2,22 +2,22 @@
 import PackageDescription
 
 let package = Package(
-    name: "PasswordSafeCore",
+    name: "AgentBrokerCore",
     platforms: [.macOS(.v14)],
     products: [
-        .library(name: "PasswordSafeCore", targets: ["PasswordSafeCore"]),
+        .library(name: "AgentBrokerCore", targets: ["AgentBrokerCore"]),
         .executable(name: "pwsafe-swift", targets: ["pwsafe-swift"]),
-        .executable(name: "pwsafe-agent", targets: ["pwsafe-agent"]),
-        .executable(name: "pwsafe-browser-host", targets: ["pwsafe-browser-host"]),
+        .executable(name: "agentbroker-cli", targets: ["agentbroker-cli"]),
+        .executable(name: "agentbroker-browser-host", targets: ["agentbroker-browser-host"]),
     ],
     targets: [
-        .target(name: "PasswordSafeCore"),
-        .executableTarget(name: "pwsafe-swift", dependencies: ["PasswordSafeCore"]),
-        .executableTarget(name: "pwsafe-agent", dependencies: ["PasswordSafeCore"]),
-        .executableTarget(name: "pwsafe-browser-host", dependencies: ["PasswordSafeCore"]),
+        .target(name: "AgentBrokerCore"),
+        .executableTarget(name: "pwsafe-swift", dependencies: ["AgentBrokerCore"]),
+        .executableTarget(name: "agentbroker-cli", dependencies: ["AgentBrokerCore"]),
+        .executableTarget(name: "agentbroker-browser-host", dependencies: ["AgentBrokerCore"]),
         .testTarget(
-            name: "PasswordSafeCoreTests",
-            dependencies: ["PasswordSafeCore"],
+            name: "AgentBrokerCoreTests",
+            dependencies: ["AgentBrokerCore"],
             resources: [.copy("Vectors")]
         ),
     ]

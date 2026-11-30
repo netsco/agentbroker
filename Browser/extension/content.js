@@ -1,8 +1,8 @@
-// Password Safe extension — content script.
+// AgentBroker extension — content script.
 //
-// Finds login fields, shows a small Password Safe button in them and a dropdown of logins
+// Finds login fields, shows a small AgentBroker button in them and a dropdown of logins
 // for this site. It never sees a password until the user has approved the fill in the
-// Password Safe app; the background worker then sends the values to this frame only.
+// AgentBroker app; the background worker then sends the values to this frame only.
 (() => {
   const api = globalThis.browser ?? chrome;   // Firefox: browser.* (promises)
   if (window.__pwsafeLoaded) return;
@@ -190,7 +190,7 @@
     host.style.cssText = "all: initial; position: absolute; top: 0; left: 0; z-index: 2147483647;";
     const root = host.attachShadow({ mode: "closed" });
     const style = document.createElement("style"); style.textContent = STYLE;
-    const button = el("button", "btn"); button.title = "Password Safe"; button.hidden = true;
+    const button = el("button", "btn"); button.title = "AgentBroker"; button.hidden = true;
     const panel = el("div", "panel"); panel.hidden = true;
     root.append(style, button, panel);
     document.documentElement.appendChild(host);
@@ -219,7 +219,7 @@
 
   function send(msg) {
     return new Promise((resolve) => {
-      const none = { status: "error", message: "The Password Safe extension didn't answer." };
+      const none = { status: "error", message: "The AgentBroker extension didn't answer." };
       try {
         if (globalThis.browser) api.runtime.sendMessage(msg).then((r) => resolve(r || none), () => resolve(none));
         else api.runtime.sendMessage(msg, (r) => resolve(r || none));
@@ -229,7 +229,7 @@
 
   /** A short, friendly line for each kind of failure. */
   function explain(r, fallback) {
-    if (r.status === "locked") return r.message && !/^locked$|^not open$/.test(r.message) ? r.message : "Unlock a database in Password Safe.";
+    if (r.status === "locked") return r.message && !/^locked$|^not open$/.test(r.message) ? r.message : "Unlock a database in AgentBroker.";
     if (r.status === "denied") return /cancel|denied/i.test(r.message || "") ? "Not approved." : (r.message || "Not approved.");
     if (r.status === "notFound") return "That entry no longer exists.";
     return r.message || fallback;
@@ -253,7 +253,7 @@
   function header() {
     const h = el("div", "head");
     const img = el("img"); img.src = ICON; img.alt = "";
-    const t = el("div"); t.append(el("div", "t", "Password Safe"), el("div", "s", location.hostname));
+    const t = el("div"); t.append(el("div", "t", "AgentBroker"), el("div", "s", location.hostname));
     h.append(img, t);
     return h;
   }
@@ -270,7 +270,7 @@
     const n = el("button", "new");
     n.append(el("span", "plus", "+"), el("span", null, `New Login for ${location.hostname}…`));
     n.addEventListener("click", (e) => { if (e.isTrusted) create(); });
-    f.append(n, el("div", "hint", "Search all entries from the Password Safe toolbar button."));
+    f.append(n, el("div", "hint", "Search all entries from the AgentBroker toolbar button."));
     return f;
   }
 
@@ -285,7 +285,7 @@
     render(message("Loading…", "busy"));
     codeMode = isCodeField(lastField);
     const r = await send({ type: "list" });
-    if (r.status !== "ok") { render(message(explain(r, "Password Safe isn't available."), "err")); return; }
+    if (r.status !== "ok") { render(message(explain(r, "AgentBroker isn't available."), "err")); return; }
     renderList((r.services || []).filter((s) => !codeMode || (s.fields || []).includes("totp")));
   }
 
@@ -310,7 +310,7 @@
   let codeMode = false;   // the field is a verification-code box
 
   async function pick(s) {
-    renderList(lastServices, message("Approve the request in Password Safe…", "busy"));
+    renderList(lastServices, message("Approve the request in AgentBroker…", "busy"));
     const r = await send({ type: codeMode ? "code" : "fill", entryID: s.id, database: s.database });
     if (r.status === "ok") closePanel();
     else renderList(lastServices, message(explain(r, "Not filled."), "err"));
@@ -318,7 +318,7 @@
 
   async function create() {
     const field = lastField && !isPassword(lastField) ? lastField : (lastField ? usernameFor(lastField) : null);
-    renderList(lastServices, message("Finish the new entry in Password Safe…", "busy"));
+    renderList(lastServices, message("Finish the new entry in AgentBroker…", "busy"));
     const r = await send({ type: "create", username: field ? field.value : "" });
     if (r.status === "ok") closePanel();
     else renderList(lastServices, message(explain(r, "Not created."), "err"));

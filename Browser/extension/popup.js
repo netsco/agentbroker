@@ -1,15 +1,15 @@
 // Toolbar popup: logins for the current site, search across open databases, and
-// "New Login". Fills go to the active tab after approval in the Password Safe app.
+// "New Login". Fills go to the active tab after approval in the AgentBroker app.
 const $ = (id) => document.getElementById(id);
 const api = globalThis.browser ?? chrome;
-const none = { status: "error", message: "The Password Safe extension didn't answer." };
+const none = { status: "error", message: "The AgentBroker extension didn't answer." };
 const send = (msg) => new Promise((resolve) => {
   if (globalThis.browser) api.runtime.sendMessage({ ...msg, fromPopup: true }).then((r) => resolve(r || none), () => resolve(none));
   else api.runtime.sendMessage({ ...msg, fromPopup: true }, (r) => resolve(r || none));
 });
 
 function explain(r, fallback) {
-  if (r.status === "locked") return r.message && !/^locked$|^not open$/.test(r.message) ? r.message : "Unlock a database in Password Safe.";
+  if (r.status === "locked") return r.message && !/^locked$|^not open$/.test(r.message) ? r.message : "Unlock a database in AgentBroker.";
   if (r.status === "denied") return /cancel|denied/i.test(r.message || "") ? "Not approved." : (r.message || "Not approved.");
   if (r.status === "notFound") return "That entry no longer exists.";
   return r.message || fallback;
@@ -48,7 +48,7 @@ function render(services, empty) {
     txt.append(t, sub);
     b.append(keyIcon(), txt);
     b.addEventListener("click", async () => {
-      message("Approve the request in Password Safe…", "busy");
+      message("Approve the request in AgentBroker…", "busy");
       const r = await send({ type: "fill", entryID: s.id, database: s.database });
       if (r.status === "ok") window.close(); else message(explain(r, "Not filled."), "err");
     });
@@ -73,7 +73,7 @@ $("q").addEventListener("input", () => {
 
 async function load() {
   const r = await send({ type: "list" });
-  if (r.status !== "ok") { render([], ""); message(explain(r, "Password Safe isn't available."), "err"); return; }
+  if (r.status !== "ok") { render([], ""); message(explain(r, "AgentBroker isn't available."), "err"); return; }
   message("");
   render(r.services || [], "No saved login for this site. Search above to use another entry.");
 }
@@ -86,7 +86,7 @@ async function load() {
   $("newLabel").textContent = `New Login for ${host}…`;
   const n = $("new"); n.hidden = false;
   n.addEventListener("click", async () => {
-    message("Finish the new entry in Password Safe…", "busy");
+    message("Finish the new entry in AgentBroker…", "busy");
     const r = await send({ type: "create", username: "" });
     if (r.status === "ok") window.close(); else message(explain(r, "Not created."), "err");
   });

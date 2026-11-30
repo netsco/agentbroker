@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// Master password dialogs: Safe Combination Entry (open/unlock), Setup (new),
 /// Change, and confirmation (Windows IDD_PASSKEYENTRY*, IDD_PASSKEYSETUP, IDD_KEYCHANGE_DIALOG).
@@ -34,7 +34,7 @@ enum MasterPasswordPanel {
         var result: Result = .cancel
         let view = MasterPasswordView(mode: mode) { r in result = r; NSApp.stopModal() }
         host.setView(view)
-        host.window!.title = "Password Safe"
+        host.window!.title = "AgentBroker"
         host.window!.center()
         NSApp.activate(ignoringOtherApps: true)
         host.window!.makeKeyAndOrderFront(nil)

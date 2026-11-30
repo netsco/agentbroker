@@ -1,15 +1,15 @@
 import AppKit
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// Manage › Browser Extension…: turns the Chrome/Edge/Brave extension on or off. On, it
 /// registers the native messaging host with each installed browser and copies the
 /// extension to a fixed folder for "Load unpacked"; off, it removes the registrations.
 @MainActor
 enum BrowserExtensionSetup {
-    static let hostName = "org.pwsafe.mac.browser"
+    static let hostName = "app.agentbroker.browser"
     static let extensionID = "emfggpamhdjhopcbmjgpcfgmlgglakao"
 
-    static let firefoxID = "pwsafe-mac@pwsafe.org"
+    static let firefoxID = "agentbroker@agentbroker.app"
 
     struct Browser {
         let name: String; let appBundleIDs: [String]; let supportDir: String
@@ -39,7 +39,7 @@ enum BrowserExtensionSetup {
     /// Earlier versions copied the extension here; that copy was writable by any program.
     private static var oldFolders: [URL] {
         ["Browser Extension", "Browser Extension (Firefox)"].map {
-            appSupport.appendingPathComponent("Password Safe/\($0)", isDirectory: true)
+            appSupport.appendingPathComponent("AgentBroker/\($0)", isDirectory: true)
         }
     }
     static func installed(_ b: Browser) -> Bool {
@@ -51,9 +51,9 @@ enum BrowserExtensionSetup {
 
     @discardableResult
     static func enable(log: Bool = true) throws -> [String] {
-        let hostPath = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/pwsafe-browser-host").path
+        let hostPath = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/agentbroker-browser-host").path
         func manifest(firefox: Bool) throws -> Data {
-            var m: [String: Any] = ["name": hostName, "description": "Password Safe", "path": hostPath, "type": "stdio"]
+            var m: [String: Any] = ["name": hostName, "description": "AgentBroker", "path": hostPath, "type": "stdio"]
             if firefox { m["allowed_extensions"] = [firefoxID] }
             else { m["allowed_origins"] = ["chrome-extension://\(extensionID)/"] }
             return try JSONSerialization.data(withJSONObject: m, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])

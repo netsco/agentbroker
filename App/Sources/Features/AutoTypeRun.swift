@@ -1,7 +1,7 @@
 import AppKit
 import ApplicationServices
 import SwiftUI
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// Edit › Perform AutoType (upstream DboxMain::AutoType + PWSAuxParse::SendAutoTypeString).
 @MainActor enum AutoType {
@@ -39,7 +39,7 @@ import PasswordSafeCore
         if AXIsProcessTrustedWithOptions(opts) { return true }
         let a = NSAlert()
         a.messageText = L("AutoType needs Accessibility permission")
-        a.informativeText = L("To type user names and passwords into other applications, Password Safe must be allowed to control your computer. Turn on Password Safe in System Settings › Privacy & Security › Accessibility, then try again.")
+        a.informativeText = L("To type user names and passwords into other applications, AgentBroker must be allowed to control your computer. Turn on AgentBroker in System Settings › Privacy & Security › Accessibility, then try again.")
         a.addButton(withTitle: L("Open System Settings"))
         a.addButton(withTitle: L("Cancel"))
         if a.runModal() == .alertFirstButtonReturn,

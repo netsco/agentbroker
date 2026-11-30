@@ -5,10 +5,12 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Password Safe</string>
+	<string>AgentBroker</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
+			<key>CFBundleTypeIconSystemGenerated</key>
+			<integer>1</integer>
 			<key>CFBundleTypeName</key>
 			<string>Password Safe Database</string>
 			<key>CFBundleTypeRole</key>
@@ -29,7 +31,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Password Safe</string>
+	<string>AgentBroker</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -43,7 +45,7 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>PWSAppGroup</key>
-	<string>$(TeamIdentifierPrefix)org.pwsafe.mac</string>
+	<string>$(TeamIdentifierPrefix)app.agentbroker</string>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>

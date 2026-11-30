@@ -1,5 +1,5 @@
 import Foundation
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// An approved request whose tokens are still to be minted.
 struct PendingMint {
@@ -18,7 +18,7 @@ extension AgentBridge {
     static let tokenItemPrefix = "token:"
 
     /// The token's name at the provider (its dashboard lists it): who made it, why, for what
-    /// program, and until when, e.g. "Password Safe AI agent · Update DNS for netsco.co.uk ·
+    /// program, and until when, e.g. "AgentBroker AI agent · Update DNS for netsco.co.uk ·
     /// wrangler · until 30 Nov 09:53". Fits Linode's 100-character limit.
     static func tokenLabel(reason: String?, command: [String]?, minutes: Int, now: Date = Date()) -> String {
         let f = DateFormatter(); f.dateFormat = "d MMM HH:mm"
@@ -28,7 +28,7 @@ extension AgentBridge {
         if ["sh", "bash", "zsh"].contains(prog), let script = command?.dropFirst(2).first {
             prog = script.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? prog
         }
-        let head = "Password Safe AI agent", tail = [prog, until].filter { !$0.isEmpty }.joined(separator: " · ")
+        let head = "AgentBroker AI agent", tail = [prog, until].filter { !$0.isEmpty }.joined(separator: " · ")
         let room = 100 - head.count - tail.count - 6
         var why = (reason ?? "").replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
         if why.count > room { why = String(why.prefix(max(room - 1, 0))) + "…" }
@@ -82,7 +82,7 @@ extension AgentBridge {
 }
 
 /// Tokens handed out and not yet revoked or expired. Revoked when the command finishes
-/// (pwsafe-agent sends the handle back), when the requesting process exits, when their
+/// (agentbroker-cli sends the handle back), when the requesting process exits, when their
 /// database locks or closes, and at quit. A token stays tracked until its revocation is
 /// confirmed or it expires (failed revocations are retried), so quitting mid-way still
 /// reaches it; the short expiry is the final backstop.
@@ -102,7 +102,7 @@ final class MintedTokens {
         _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
         let h = bytes.map { String(format: "%02x", $0) }.joined()
         groups[h] = Group(items: [], session: session)
-        // The requesting pwsafe-agent going away (finished, crashed or killed) revokes them too.
+        // The requesting agentbroker-cli going away (finished, crashed or killed) revokes them too.
         if pid > 0 {
             let src = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
             src.setEventHandler { MainActor.assumeIsolated { MintedTokens.shared.revoke(handle: h, why: "requesting process ended") } }
@@ -187,19 +187,19 @@ final class MintedTokens {
     }
 }
 
-// MARK: - Reading the access log (pwsafe-agent activity)
+// MARK: - Reading the access log (agentbroker-cli activity)
 
 extension AgentBridge {
     static var activityReadable: Bool { AppPrefs.shared.boolDefault("AgentActivityReadable", true) }
 
-    /// The access log for our own pwsafe-agent, filtered. It never holds secret values; the
+    /// The access log for our own agentbroker-cli, filtered. It never holds secret values; the
     /// read itself is logged.
     func handleActivity(_ req: AgentProtocol.Request, peer: PeerInfo) -> AgentProtocol.Response {
-        guard peer.isBundledAgentHelper else { return .init(status: .denied, message: "Only Password Safe's pwsafe-agent can read the access log.") }
+        guard peer.isBundledAgentHelper else { return .init(status: .denied, message: "Only AgentBroker's agentbroker-cli can read the access log.") }
         // The main switch covers this too: with AI-agent access off, nothing is served.
-        guard isEnabled else { return .init(status: .denied, message: "AI agent access is turned off in Password Safe (Manage › AI Agents…).") }
+        guard isEnabled else { return .init(status: .denied, message: "AI agent access is turned off in AgentBroker (Manage › AI Agents…).") }
         guard Self.activityReadable else {
-            return .init(status: .denied, message: "Reading the access log is turned off in Password Safe (Manage › AI Agents… › Access).")
+            return .init(status: .denied, message: "Reading the access log is turned off in AgentBroker (Manage › AI Agents… › Access).")
         }
         var filter = req.filter ?? AgentProtocol.ActivityFilter()
         let sessions = AppController.shared.windows.map(\.session)

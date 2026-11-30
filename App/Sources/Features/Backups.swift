@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// Manage › Restore from Backup (Windows RestoreSafe), listing both backup
 /// layers: intermediate backups (.ibak, Options › Backups) and the always-on
@@ -96,7 +96,7 @@ enum BackupsPanel {
                                   message: String(format: L("%@ couldn't be opened. Choose a backup to open instead. It is copied next to the original, which is left as it is."), url.lastPathComponent),
                                   items: items, actionTitle: L("Open Backup")) { c in result = c; NSApp.stopModal() }
         host.setView(view)
-        host.window!.title = "Password Safe"
+        host.window!.title = "AgentBroker"
         host.window!.center()
         NSApp.activate(ignoringOtherApps: true)
         NSApp.runModal(for: host.window!)

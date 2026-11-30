@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// Add/Edit property sheet (upstream CAddEdit_PropertySheet): Basic,
 /// Additional, Dates and Times, Password Policy and Attachment tabs.

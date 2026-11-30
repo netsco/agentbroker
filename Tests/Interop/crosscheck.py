@@ -51,7 +51,7 @@ def check(name, a, b):
         if a.get(k) != b.get(k): print(f"       {k}: {a.get(k)!r} != {b.get(k)!r}")
 
 # ---------------------------------------------------------------------------
-# Import / export (Sources/PasswordSafeCore/ImportExport) against the upstream
+# Import / export (Sources/AgentBrokerCore/ImportExport) against the upstream
 # core's CoreImpExp.cpp, through pwsoracle's exporttext/exportxml/importtext/
 # importxml/importkpcsv/importkptxt. The Swift side is Tests/Interop/impexp-tool,
 # compiled here with swiftc together with the core sources.
@@ -111,7 +111,7 @@ def kpcsv_expected(x, f, cv, sv):
 def impexp_checks(tmp):
     print("import/export")
     tool = os.path.join(tmp, "impexp-tool")
-    srcs = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(ROOT, "Sources", "PasswordSafeCore")) for f in fs if f.endswith(".swift")]
+    srcs = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(ROOT, "Sources", "AgentBrokerCore")) for f in fs if f.endswith(".swift")]
     rc, out, err = run(["swiftc", "-Onone", "-module-name", "impexptool", *srcs,
                         os.path.join(ROOT, "Tests", "Interop", "impexp-tool", "main.swift"), "-o", tool])
     if rc != 0:
@@ -279,7 +279,7 @@ def impexp_checks(tmp):
                counts=("numImported", "numSkipped", "numRenamed"), expected=kpcsv_expected)
 
 # ---------------------------------------------------------------------------
-# YubiKey (Sources/PasswordSafeCore/Yubi) against upstream's derivation:
+# YubiKey (Sources/AgentBrokerCore/Yubi) against upstream's derivation:
 # pwsoracle --yubi-secret builds the challenge with a copy of upstream's
 # YubiMixin code and mocks only the key's HMAC-SHA1. The Swift side,
 # Tests/Interop/yubi-tool, runs the full HID protocol against VirtualYubiKey.
@@ -290,7 +290,7 @@ OTHER_SECRET = "f0e0d0c0b0a090807060504030201000ffeeddcc"
 def yubi_checks(tmp):
     print("yubikey")
     tool = os.path.join(tmp, "yubi-tool")
-    srcs = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(ROOT, "Sources", "PasswordSafeCore")) for f in fs if f.endswith(".swift")]
+    srcs = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(ROOT, "Sources", "AgentBrokerCore")) for f in fs if f.endswith(".swift")]
     rc, out, err = run(["swiftc", "-Onone", "-module-name", "yubitool", *srcs,
                         os.path.join(ROOT, "Tests", "Interop", "yubi-tool", "main.swift"), "-o", tool])
     if rc != 0:

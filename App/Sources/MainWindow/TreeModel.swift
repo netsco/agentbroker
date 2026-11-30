@@ -1,5 +1,5 @@
 import Foundation
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// Outline item: a group (by full dotted path) or an entry (by UUID).
 /// Reference type so NSOutlineView can track identity across reloads.

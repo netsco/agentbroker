@@ -2,7 +2,7 @@ import AppKit
 import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// View / Export Attachment (Windows IDD_VIEWATTACHMENT and the attachment
 /// export). Previews are built from memory, so no plaintext copy is written.

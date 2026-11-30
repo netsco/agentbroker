@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Manage › Access Log…: every time a secret left Password Safe other than by your own clicks —
+/// Manage › Access Log…: every time a secret left AgentBroker other than by your own clicks —
 /// Safari/app AutoFill, the browser extension and AI agents — approved or not. Never holds
 /// secret values.
 @MainActor
@@ -81,7 +81,7 @@ struct AccessLogView: View {
     }
 
     func export() {
-        let p = NSSavePanel(); p.nameFieldStringValue = "password-safe-access-log.jsonl"
+        let p = NSSavePanel(); p.nameFieldStringValue = "agentbroker-access-log.jsonl"
         if p.runModal() == .OK, let u = p.url {
             try? FileManager.default.removeItem(at: u)
             try? FileManager.default.copyItem(at: AgentAudit.fileURL, to: u)

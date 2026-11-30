@@ -1,7 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import SwiftUI
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// User-editable menu shortcuts (Windows Options › Shortcuts › Program
 /// Shortcuts). Overrides are stored in AppPrefs under "MenuShortcuts" as
@@ -189,7 +189,7 @@ struct ShortcutRecorder: View {
 
 // MARK: - Application hot key (HotKeyEnabled / HotKey)
 
-/// System-wide hot key that brings Password Safe to the front (Windows
+/// System-wide hot key that brings AgentBroker to the front (Windows
 /// "Application Hotkey"). Stored in HotKey as `keyCode | carbonModifiers << 16`.
 @MainActor
 final class GlobalHotKey {

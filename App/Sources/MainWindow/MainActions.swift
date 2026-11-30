@@ -1,5 +1,5 @@
 import AppKit
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// Menu/toolbar actions for the main window (Windows Edit/View/Manage menus).
 extension MainWindowController: NSMenuItemValidation, NSMenuDelegate, NSToolbarItemValidation {

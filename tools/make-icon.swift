@@ -1,7 +1,8 @@
 // Renders the app icon (1024×1024 master + every macOS size) with CoreGraphics.
 // Usage: swift tools/make-icon.swift <AppIcon.appiconset dir> [master-1024.png]
-// Design: Apple's icon grid (824pt body, ~185pt corner radius, soft shadow) with a crimson
-// gradient (after upstream Password Safe's red) and a white safe dial + keyhole.
+// Design: Apple's icon grid (824pt body, ~185pt corner radius, soft shadow), a graphite
+// gradient, a white key (the password manager) and gold sparkles (the AI agents).
+// A third argument writes the browser extension's icons into that folder.
 import AppKit
 import CoreGraphics
 
@@ -17,70 +18,53 @@ func render() -> CGImage {
 
     // Body: rounded square per Apple's macOS template.
     let body = CGRect(x: 100, y: 100, width: 824, height: 824)
-    let radius: CGFloat = 185.4
-    let bodyPath = CGPath(roundedRect: body, cornerWidth: radius, cornerHeight: radius, transform: nil)
-
-    // Drop shadow
+    let bodyPath = CGPath(roundedRect: body, cornerWidth: 185.4, cornerHeight: 185.4, transform: nil)
     ctx.saveGState()
     ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 28, color: CGColor(gray: 0, alpha: 0.35))
-    ctx.addPath(bodyPath); ctx.setFillColor(CGColor(red: 0.6, green: 0.05, blue: 0.1, alpha: 1)); ctx.fillPath()
+    ctx.addPath(bodyPath); ctx.setFillColor(CGColor(srgbRed: 0.07, green: 0.08, blue: 0.10, alpha: 1)); ctx.fillPath()
     ctx.restoreGState()
 
-    // Gradient fill
+    // Graphite gradient with a soft top sheen.
     ctx.saveGState()
     ctx.addPath(bodyPath); ctx.clip()
     let grad = CGGradient(colorsSpace: cs, colors: [
-        CGColor(srgbRed: 0.93, green: 0.22, blue: 0.27, alpha: 1),   // top: bright crimson
-        CGColor(srgbRed: 0.70, green: 0.06, blue: 0.14, alpha: 1),
-        CGColor(srgbRed: 0.45, green: 0.02, blue: 0.09, alpha: 1),   // bottom: deep red
+        CGColor(srgbRed: 0.30, green: 0.32, blue: 0.36, alpha: 1),
+        CGColor(srgbRed: 0.17, green: 0.18, blue: 0.21, alpha: 1),
+        CGColor(srgbRed: 0.07, green: 0.08, blue: 0.10, alpha: 1),
     ] as CFArray, locations: [0, 0.55, 1])!
     ctx.drawLinearGradient(grad, start: CGPoint(x: 512, y: body.maxY), end: CGPoint(x: 512, y: body.minY), options: [])
-    // Subtle top sheen
-    let sheen = CGGradient(colorsSpace: cs, colors: [CGColor(gray: 1, alpha: 0.18), CGColor(gray: 1, alpha: 0)] as CFArray, locations: [0, 1])!
+    let sheen = CGGradient(colorsSpace: cs, colors: [CGColor(gray: 1, alpha: 0.16), CGColor(gray: 1, alpha: 0)] as CFArray, locations: [0, 1])!
     ctx.drawLinearGradient(sheen, start: CGPoint(x: 512, y: body.maxY), end: CGPoint(x: 512, y: body.midY + 40), options: [])
-    ctx.restoreGState()
 
-    let c = CGPoint(x: 512, y: 512)
-    let white = CGColor(gray: 1, alpha: 1)
-
-    // Dial: outer ring with inner shadow feel
+    // The key (white): ring bow, shaft and two teeth.
     ctx.saveGState()
     ctx.setShadow(offset: CGSize(width: 0, height: -6), blur: 14, color: CGColor(gray: 0, alpha: 0.30))
-    ctx.setStrokeColor(white); ctx.setLineWidth(46)
-    ctx.addEllipse(in: CGRect(x: c.x - 270, y: c.y - 270, width: 540, height: 540)); ctx.strokePath()
-    ctx.restoreGState()
-
-    // Tick marks around the dial (every 30°, longer at 12/3/6/9)
-    ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.9)); ctx.setLineCap(.round)
-    for i in 0..<24 {
-        let a = CGFloat(i) * .pi / 12
-        let major = i % 6 == 0
-        let r1: CGFloat = major ? 175 : 192, r2: CGFloat = 222
-        ctx.setLineWidth(major ? 16 : 9)
-        ctx.move(to: CGPoint(x: c.x + cos(a) * r1, y: c.y + sin(a) * r1))
-        ctx.addLine(to: CGPoint(x: c.x + cos(a) * r2, y: c.y + sin(a) * r2))
-        ctx.strokePath()
-    }
-
-    // Keyhole: circle + tapered slot, white with a soft shadow
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -5), blur: 10, color: CGColor(gray: 0, alpha: 0.35))
-    ctx.setFillColor(white)
-    let kr: CGFloat = 62
-    let kc = CGPoint(x: c.x, y: c.y + 38)
-    let hole = CGMutablePath()
-    hole.move(to: CGPoint(x: kc.x - 30, y: kc.y - 20))
-    hole.addLine(to: CGPoint(x: kc.x + 30, y: kc.y - 20))
-    hole.addLine(to: CGPoint(x: kc.x + 52, y: kc.y - 150))
-    hole.addQuadCurve(to: CGPoint(x: kc.x - 52, y: kc.y - 150), control: CGPoint(x: kc.x, y: kc.y - 172))
-    hole.closeSubpath()
-    // Circle and slot filled separately so their overlap can't cancel out.
+    ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+    let bow = CGMutablePath()
+    bow.addEllipse(in: CGRect(x: 230, y: 362, width: 300, height: 300))
+    bow.addEllipse(in: CGRect(x: 318, y: 450, width: 124, height: 124))
     ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-    ctx.addEllipse(in: CGRect(x: kc.x - kr, y: kc.y - kr, width: kr * 2, height: kr * 2)); ctx.fillPath()
-    ctx.addPath(hole); ctx.fillPath()
+    ctx.addPath(bow); ctx.fillPath(using: .evenOdd)
+    ctx.fill(CGRect(x: 512, y: 482, width: 300, height: 60))
+    ctx.addPath(CGPath(roundedRect: CGRect(x: 690, y: 400, width: 52, height: 100), cornerWidth: 10, cornerHeight: 10, transform: nil)); ctx.fillPath()
+    ctx.addPath(CGPath(roundedRect: CGRect(x: 760, y: 420, width: 52, height: 80), cornerWidth: 10, cornerHeight: 10, transform: nil)); ctx.fillPath()
     ctx.endTransparencyLayer()
     ctx.restoreGState()
 
+    // The agent: gold sparkles.
+    func sparkle(_ c: CGPoint, _ r: CGFloat) {
+        let p = CGMutablePath()
+        p.move(to: CGPoint(x: c.x, y: c.y + r))
+        p.addQuadCurve(to: CGPoint(x: c.x + r, y: c.y), control: CGPoint(x: c.x + r * 0.16, y: c.y + r * 0.16))
+        p.addQuadCurve(to: CGPoint(x: c.x, y: c.y - r), control: CGPoint(x: c.x + r * 0.16, y: c.y - r * 0.16))
+        p.addQuadCurve(to: CGPoint(x: c.x - r, y: c.y), control: CGPoint(x: c.x - r * 0.16, y: c.y - r * 0.16))
+        p.addQuadCurve(to: CGPoint(x: c.x, y: c.y + r), control: CGPoint(x: c.x - r * 0.16, y: c.y + r * 0.16))
+        ctx.addPath(p); ctx.fillPath()
+    }
+    ctx.setFillColor(CGColor(srgbRed: 1.0, green: 0.86, blue: 0.45, alpha: 1))
+    sparkle(CGPoint(x: 720, y: 700), 92)
+    sparkle(CGPoint(x: 830, y: 790), 40)
+    ctx.restoreGState()
     return ctx.makeImage()!
 }
 
@@ -111,4 +95,8 @@ let contents: [String: Any] = ["images": images, "info": ["author": "xcode", "ve
 try! JSONSerialization.data(withJSONObject: contents, options: [.prettyPrinted, .sortedKeys])
     .write(to: outDir.appendingPathComponent("Contents.json"))
 if CommandLine.arguments.count > 2 { try! png(master, size: 1024).write(to: URL(fileURLWithPath: CommandLine.arguments[2])) }
+if CommandLine.arguments.count > 3 {
+    let dir = URL(fileURLWithPath: CommandLine.arguments[3])
+    for size in [16, 32, 48, 128] { try! png(master, size: size).write(to: dir.appendingPathComponent("icon-\(size).png")) }
+}
 print("wrote icon to \(outDir.path)")

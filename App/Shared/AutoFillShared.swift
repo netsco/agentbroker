@@ -2,14 +2,14 @@
 import Foundation
 import Security
 import LocalAuthentication
-import PasswordSafeCore
+import AgentBrokerCore
 
 nonisolated enum AutoFillShared {
-    /// App group: "<TeamID>.org.pwsafe.mac" (macOS team-prefixed group), read from Info.plist
+    /// App group: "<TeamID>.app.agentbroker" (macOS team-prefixed group), read from Info.plist
     /// so the Team ID is configured in one place (project.yml / DEVELOPMENT_TEAM).
     static var appGroup: String? {
         guard let g = Bundle.main.object(forInfoDictionaryKey: "PWSAppGroup") as? String else { return nil }
-        // Only valid when team-prefixed ("ABCDE12345.org.pwsafe.mac"), i.e. a signed build.
+        // Only valid when team-prefixed ("ABCDE12345.app.agentbroker"), i.e. a signed build.
         let team = g.split(separator: ".").first.map(String.init) ?? ""
         guard team.count == 10, team.allSatisfy({ $0.isUppercase || $0.isNumber }) else { return nil }
         return g
@@ -24,7 +24,7 @@ nonisolated enum AutoFillShared {
 
     static var defaults: UserDefaults? { appGroup.flatMap(UserDefaults.init(suiteName:)) }
 
-    static let keychainService = "org.pwsafe.mac.autofill"
+    static let keychainService = "app.agentbroker.autofill"
 
     // MARK: Master password in the keychain, gated by Touch ID (optional)
 

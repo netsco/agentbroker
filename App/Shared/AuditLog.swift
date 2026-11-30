@@ -1,5 +1,5 @@
-// One access log for every way a secret leaves Password Safe other than the
-// user's own clicks: AI-agent requests (pwsafe-agent / MCP) and browser/app
+// One access log for every way a secret leaves AgentBroker other than the
+// user's own clicks: AI-agent requests (agentbroker-cli / MCP) and browser/app
 // AutoFill. Shared by the app and the AutoFill extension (app-group container
 // when signed). Never contains secret values.
 import Foundation
@@ -34,13 +34,13 @@ nonisolated struct AuditRecord: Codable, Identifiable, Hashable, Sendable {
 }
 
 nonisolated enum AuditLog {
-    private static let logger = Logger(subsystem: "org.pwsafe.mac.agent", category: "audit")
+    private static let logger = Logger(subsystem: "app.agentbroker.agent", category: "audit")
 
     /// Shared container when the app is signed with an app group; otherwise Application Support.
     static var fileURL: URL {
         if let c = AutoFillShared.container { return c.appendingPathComponent("access-audit.jsonl") }
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Password Safe", isDirectory: true).appendingPathComponent("agent-audit.jsonl")
+            .appendingPathComponent("AgentBroker", isDirectory: true).appendingPathComponent("agent-audit.jsonl")
     }
 
     static func append(_ r: AuditRecord) {
@@ -80,7 +80,7 @@ nonisolated enum AuditLog {
     static func migrateIfNeeded() {
         guard AutoFillShared.container != nil else { return }
         let old = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Password Safe/agent-audit.jsonl")
+            .appendingPathComponent("AgentBroker/agent-audit.jsonl")
         guard FileManager.default.fileExists(atPath: old.path), !FileManager.default.fileExists(atPath: fileURL.path) else { return }
         try? FileManager.default.moveItem(at: old, to: fileURL)
     }

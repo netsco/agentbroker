@@ -1,6 +1,6 @@
 import AppKit
 import UniformTypeIdentifiers
-import PasswordSafeCore
+import AgentBrokerCore
 
 extension UTType {
     static let passwordSafeDB = UTType(exportedAs: "org.pwsafe.psafe3", conformingTo: .data)
@@ -74,6 +74,7 @@ final class AppController: NSObject {
     private var idleTimer: Timer?
 
     func start() {
+        LegacyMigration.run()
         LockTriggers.shared.install()
         BrowserExtensionSetup.refreshIfEnabled()
         AgentBridge.shared.startIfEnabled()
@@ -104,10 +105,16 @@ final class AppController: NSObject {
         open(url: u)
     }
 
+    /// Databases with an unlock dialog showing or about to show.
+    private var opening: Set<String> = []
+
     func open(url: URL, readOnly: Bool? = nil) {
         if let existing = windows.first(where: { $0.session.url?.standardizedFileURL.path == url.standardizedFileURL.path }) {
             existing.window?.makeKeyAndOrderFront(nil); return
         }
+        // A second request for the same file (Finder, the recent list, a launch argument)
+        // while its unlock dialog is already up: don't stack another dialog.
+        guard opening.insert(url.standardizedFileURL.path).inserted else { return }
         // Run the modal on a fresh run-loop pass: when the request comes from a SwiftUI
         // click (start window, recent list) a nested modal inside that event leaves
         // the dialog's own SwiftUI buttons unresponsive.
@@ -115,10 +122,16 @@ final class AppController: NSObject {
     }
 
     private func presentOpen(url: URL, readOnly: Bool?) {
+        let key = url.standardizedFileURL.path
+        // It may have been opened meanwhile.
+        if let existing = windows.first(where: { $0.session.url?.standardizedFileURL.path == key }) {
+            opening.remove(key); existing.window?.makeKeyAndOrderFront(nil); return
+        }
         StartPanel.close()
         let ro = readOnly ?? (AppPrefs.shared.bool("DefaultOpenRO") || LaunchOptions.readOnly)
         MasterPasswordPanel.presentModal(mode: .open(url: url, readOnly: ro)) { [weak self] result in
             guard let self else { return }
+            self.opening.remove(key)
             switch result {
             case .ok(let pass, let readOnly): self.finishOpen(url: url, passphrase: pass, readOnly: readOnly)
             case .newDatabase: self.newDocument(nil)

@@ -1,10 +1,10 @@
 import AppKit
 import SwiftUI
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// Quick Find (⌃⌥Space by default): a Spotlight-style panel over every open, unlocked
 /// database. Return copies the password, ⇧Return the username, ⌥Return the one-time code,
-/// ⌘O opens the URL, ⌘Return shows the entry in Password Safe.
+/// ⌘O opens the URL, ⌘Return shows the entry in AgentBroker.
 @MainActor
 enum QuickFind {
     private static var panel: QuickFindPanel?
@@ -186,7 +186,7 @@ struct QuickFindView: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").font(.system(size: 20)).foregroundStyle(.secondary)
-                TextField("", text: $model.query, prompt: Text(L("Search Password Safe")))
+                TextField("", text: $model.query, prompt: Text(L("Search AgentBroker")))
                     .textFieldStyle(.plain).font(.system(size: 22))
                     .focused($focused)
                     .onKeyPress(.downArrow) { model.move(1); return .handled }
@@ -231,7 +231,7 @@ struct QuickFindView: View {
                     Button(String(format: L("Unlock %@"), s.displayName)) { model.unlock(s) }
                 }
                 if model.sessions.isEmpty {
-                    Button(L("Open Password Safe")) { QuickFind.close(restoreFocus: false); NSApp.activate(ignoringOtherApps: true); AppController.shared.showStartWindowOrFront() }
+                    Button(L("Open AgentBroker")) { QuickFind.close(restoreFocus: false); NSApp.activate(ignoringOtherApps: true); AppController.shared.showStartWindowOrFront() }
                 }
             }
         } else {
@@ -248,14 +248,18 @@ struct QuickFindView: View {
                                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.top, 6)
                             }
                             ForEach(Array(hits.enumerated()), id: \.element.id) { i, h in
-                                row(h, selected: i == model.selection).id(i)
+                                row(h, selected: i == model.selection)
                                     .onTapGesture(count: 2) { model.selection = i; model.perform(.password) }
                                     .onTapGesture { model.selection = i }
                             }
                         }
                         .padding(6)
                     }
-                    .onChange(of: model.selection) { proxy.scrollTo(model.selection) }
+                    .onChange(of: model.selection) {
+                        // Rows are identified by entry (never by position, which made rows keep
+                        // stale contents when the results changed).
+                        if hits.indices.contains(model.selection) { proxy.scrollTo(hits[model.selection].id) }
+                    }
                 }
             }
         }

@@ -1,5 +1,5 @@
 import AppKit
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// Windows-style Find toolbar: incremental search, next/previous, case toggle,
 /// advanced options, match count, report.

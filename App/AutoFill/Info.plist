@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Password Safe</string>
+	<string>AgentBroker</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -38,6 +38,6 @@
 		<string>$(PRODUCT_MODULE_NAME).CredentialProviderViewController</string>
 	</dict>
 	<key>PWSAppGroup</key>
-	<string>$(TeamIdentifierPrefix)org.pwsafe.mac</string>
+	<string>$(TeamIdentifierPrefix)app.agentbroker</string>
 </dict>
 </plist>

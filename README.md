@@ -1,30 +1,81 @@
-# Password Safe for macOS
+# AgentBroker
 
-A native macOS version of [Password Safe](https://pwsafe.org), written in Swift with an
-AppKit/SwiftUI interface. It reads and writes standard Password Safe V3 (`.psafe3`)
-databases, so the same file works with Password Safe on Windows and Linux, and with
-pwsafe-compatible apps on other platforms. It aims for feature parity with the
-Windows version: the same screens, settings and behaviour, in native Mac controls.
+**Let AI agents use your secrets without ever seeing them.**
 
-> **Status:** under active development. The file-format core is verified against the
-> upstream C++ implementation (see [Verification](#verification)). The app is usable,
-> but some Windows features are still in progress. See [docs/PARITY.md](docs/PARITY.md)
-> for the item-by-item checklist.
+AgentBroker is a password manager for macOS built for working alongside AI coding agents
+such as Claude Code and Codex. Agents ask for credentials; you approve each request with
+Touch ID; the secret goes straight into the command that needs it, and the agent only ever
+sees `[REDACTED]`. For Cloudflare, Linode, GitHub Apps and OAuth 2, agents don't even get
+your stored credential: they get a brand-new token limited to what the task needs, revoked
+the moment the command finishes.
 
-![Password Safe main window](docs/screenshots/02-main.png)
+It's also a complete, native password manager, compatible with
+[Password Safe](https://pwsafe.org) (`.psafe3`) databases, with Safari AutoFill and a
+browser extension for Chrome, Edge, Brave and Firefox.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/15-agent-request.png"><img src="docs/screenshots/light/15-agent-request.png" alt="One approval for everything a command needs"></picture>
+
+## Why AgentBroker
+
+| | |
+|---|---|
+| **Secrets never enter the agent's context** | `agentbroker-cli exec` injects secrets into one command's environment (or through a pipe, for programs that want a file) and redacts them from its output. Nothing is written to disk. |
+| **Short-lived tokens, not stored keys** | Token sources keep a credential that can *create* tokens. Each approved command gets a new token with only the permissions, zones or repositories and minutes it asked for, within limits you set, and it's revoked when the command ends. |
+| **One approval per command** | Everything a command needs (passwords, files and tokens) is listed in one prompt: who is asking, why, the exact command and folder. Allow needs Touch ID or your password. |
+| **You choose what agents can see** | Nothing is available until you turn agent access on and allow individual entries. |
+| **A log of every access** | Every agent request, token mint and revocation, and every AutoFill fill, approved or not, in one access log with no secret values. Agents can read it too (`agentbroker-cli activity`) to check what happened. |
+| **Works with your agents** | A bundled CLI and MCP server, plus a skill for Claude Code and Codex that teaches them to inject by default and ask for tokens. Install it from the app in one click. |
+
+```sh
+# Deploy with a 10-minute Cloudflare token limited to DNS on one zone, plus an SMTP password
+agentbroker-cli exec --reason "Deploy the site and update DNS" \
+  --token CLOUDFLARE_API_TOKEN=Cloudflare --perm "DNS Write" --resource example.com --ttl 10 \
+  --env SMTP_PASSWORD=Gmail -- ./deploy.sh
+
+# Or from Claude Code, through MCP
+claude mcp add agentbroker -- "/Applications/AgentBroker.app/Contents/MacOS/agentbroker-cli" mcp
+```
+
+| | |
+|---|---|
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/12-ai-agents-access.png"><img src="docs/screenshots/light/12-ai-agents-access.png" alt="AI Agents settings"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/13-token-source-editor.png"><img src="docs/screenshots/light/13-token-source-editor.png" alt="New token source"></picture> |
+| **Manage › AI Agents…**: the main switch, entries agents may request, token sources. | **New Token Source**: a Cloudflare parent token with the limits agents must stay within. |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/16-access-log.png"><img src="docs/screenshots/light/16-access-log.png" alt="Access Log"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/14-ai-agents-coding.png"><img src="docs/screenshots/light/14-ai-agents-coding.png" alt="Coding Agents"></picture> |
+| **Access Log**: every request and fill, filterable, no secret values. | **Coding Agents**: install the skill for Claude Code or Codex, and the MCP commands. |
+
+Full details: [AI agent access](#ai-agent-access) below and [docs/AI-AGENTS.md](docs/AI-AGENTS.md).
+
+## Also a full password manager
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/02-main.png"><img src="docs/screenshots/light/02-main.png" alt="Main window"></picture>
+
+- Reads and writes standard Password Safe V3 databases, so the same file works with Password
+  Safe on Windows and Linux and other compatible apps.
+- The Windows version's features, in native Mac controls: groups, aliases and shortcuts,
+  password policies and generator, two-factor codes, AutoType, import and export, compare and
+  merge, filters, and all the options.
+- Safari and app AutoFill, including one-time codes, and an extension for Chrome, Edge, Brave
+  and Firefox, every fill approved and logged.
+- Quick Find (⌃⌥Space) from any app, Touch ID unlock per database, and a Safety Archive of
+  automatic backups.
 
 More screenshots, one per window: [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
+
+> **Status:** under active development. The file-format core is verified against the
+> upstream Password Safe C++ implementation (see [Verification](#verification)). See
+> [docs/PARITY.md](docs/PARITY.md) for the feature-by-feature checklist against Password Safe
+> for Windows.
 
 ---
 
 ## Contents
 
+- [AI agent access](#ai-agent-access)
 - [Features](#features)
 - [Compatibility](#compatibility)
 - [Data safety: saving and backups](#data-safety-saving-and-backups)
 - [Security model](#security-model)
 - [Browser AutoFill](#browser-autofill)
-- [AI agent access](#ai-agent-access)
 - [Requirements](#requirements)
 - [Building](#building)
 - [Signing (AutoFill, Touch ID)](#signing-autofill-touch-id)
@@ -34,6 +85,40 @@ More screenshots, one per window: [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
 - [Localisation and help](#localisation-and-help)
 - [Differences from the Windows version](#differences-from-the-windows-version)
 - [Licence and credits](#licence-and-credits)
+
+---
+
+## AI agent access
+
+AI agents, such as Claude Code or any MCP client or script, can ask for secrets, and **you approve every request in the app** with Touch ID or your Mac password. Full details are in [docs/AI-AGENTS.md](docs/AI-AGENTS.md).
+
+```sh
+# Bundled CLI
+"AgentBroker.app/Contents/MacOS/agentbroker-cli" list
+agentbroker-cli exec --reason "publish release" --env GITHUB_TOKEN=github.com -- gh release create v1.2
+agentbroker-cli get --reason "…" "Work.API:password"      # reveal: separate, more explicit approval
+
+# MCP server for Claude Code
+claude mcp add agentbroker -- "/Applications/AgentBroker.app/Contents/MacOS/agentbroker-cli" mcp
+```
+
+- It's off by default. Turn it on in Manage › **AI Agents…**, then allow each entry individually (Edit › *Allow AI Agent Access*).
+- With several databases open, requests go to the one named with `--db` / the MCP `database` argument, or to the default you choose in AI Agent Access; never just the frontmost window. The prompt and the log show which database.
+- **Inject by default:** secrets go into the command's environment, and any occurrence in its output is replaced with `[REDACTED:NAME]`. The prompt shows the exact command, the reason given, and the requesting process chain (e.g. `agentbroker-cli ← node ← claude`).
+- **Reveal**, which returns the value to the agent, has its own explicit prompt.
+- **Token sources** (Cloudflare, Linode, GitHub App, OAuth 2): the stored credential is never handed out. The agent gets a new token limited to the permissions, resources and minutes it asked for, within limits set on the entry, and the token is revoked when its command finishes. Create one from Manage › AI Agents… › **New Token Source**.
+- Everything one command needs (secrets, files and tokens) is approved together in one prompt.
+- `agentbroker-cli activity` (MCP `read_activity`) reads the access log with filters (source, decision, event, entry, text, time), so an agent can check what happened; it can be turned off in AI Agent Access.
+- Optional 15-minute grants are off by default. They apply only to inject mode and only to the exact same client and command, and are cleared on lock, sleep and quit.
+- **One access log** for AI-agent requests *and* AutoFill and browser-extension fills, approved or denied. Secret values are never recorded: before a record is written, every secret of the open databases and every live token is masked in it. It's kept as `access-audit.jsonl` in the shared app-group container in signed builds, or as `~/Library/Application Support/AgentBroker/agent-audit.jsonl` otherwise. It's viewable, filterable by source and text, exportable and clearable in Manage › **Access Log…**, and also in Console with `log stream --predicate 'subsystem == "app.agentbroker.agent"'`.
+
+
+**Skill for Claude Code and Codex:** `integrations/claude-code/agentbroker/SKILL.md` teaches a
+coding agent to find secrets with `agentbroker-cli list`, inject them by default, pass files
+through pipes (`--file`) and reveal only as a last resort. It ships inside the app: install it
+from Manage › AI Agents… › Coding Agents (into `~/.claude/skills` and/or `~/.codex/skills`),
+which also has the `claude mcp add` / `codex mcp add` commands. After an app update,
+AgentBroker offers to update an installed copy that's out of date.
 
 ---
 
@@ -131,7 +216,7 @@ If anything fails, the original file is left untouched. A crash at any point lea
 There are two independent layers of backups:
 
 - **Intermediate backups (`.ibak`)**, configured in Options › Backups as on Windows: on or off, name prefix, suffix (none, timestamp, or incremented with a maximum count) and folder.
-- **Safety Archive**, which is always on and unaffected by those settings. A copy of the database is kept before each save in `~/Library/Application Support/Password Safe/Safety Archive/`, deduplicated by content. Pruning keeps the last 10 saves, the newest copy of each of the last 60 days, and the oldest copy ever made, so frequent saves can never push older generations out.
+- **Safety Archive**, which is always on and unaffected by those settings. A copy of the database is kept before each save in `~/Library/Application Support/AgentBroker/Safety Archive/`, deduplicated by content. Pruning keeps the last 10 saves, the newest copy of each of the last 60 days, and the oldest copy ever made, so frequent saves can never push older generations out.
 
 **Manage › Restore from Backup…** lists both kinds. Restoring backs up the current file first. If a database fails its integrity check when you open it, you're offered its backups straight away.
 
@@ -159,19 +244,19 @@ app and the same **access log** (Manage › **Access Log…**).
 
 ### Safari and apps: AutoFill extension
 
-Password Safe provides a macOS **AutoFill credential provider extension**, used by Safari
+AgentBroker provides a macOS **AutoFill credential provider extension**, used by Safari
 and native apps. (Chrome and Edge on the Mac use their own password managers, so use the
 browser extension below for them.)
 
 1. Manage › **AutoFill…** → *Use for AutoFill*. Optionally tick *Unlock AutoFill with Touch ID*
    (without Touch ID: your Mac login password or Apple Watch).
-2. Password Safe asks macOS to enable it; if it can't, turn on Password Safe in System
+2. AgentBroker asks macOS to enable it; if it can't, turn on AgentBroker in System
    Settings › General › **AutoFill & Passwords**.
 
 How it works:
 - Logins for the site come from **every open, unlocked database** (the AutoFill database first).
   Pick one in Safari's list and **approve that single fill** in the app.
-- *Password Safe…* in Safari's list opens a panel to **search all entries** (names and
+- *AgentBroker…* in Safari's list opens a panel to **search all entries** (names and
   usernames only; filling a login saved for another site shows a warning) or create a
   **new login** for the site with a generated password.
 - The app publishes only usernames and websites to macOS, never passwords. It keeps an
@@ -194,13 +279,13 @@ browser, with buttons to copy the extensions-page address and the folder path:
   quits; to keep it, use Developer Edition/Nightly with `xpinstall.signatures.required` off,
   or have it signed by Mozilla.
 
-Click into a login field and use the Password Safe button in it, or the toolbar button
+Click into a login field and use the AgentBroker button in it, or the toolbar button
 (search all entries, *New login for this site…*). In a verification-code field the button
 fills the entry's TOTP code, with the same rules as Safari. Security:
 - Off until you turn it on; Manage › Browser Extension… turns it off again.
-- The app accepts requests only from its own `pwsafe-browser-host` (checked by code hash)
+- The app accepts requests only from its own `agentbroker-browser-host` (checked by code hash)
   **started by a signed Chrome, Edge, Brave or Firefox** (checked by code signature), and the
-  host only answers the Password Safe extension IDs.
+  host only answers the AgentBroker extension IDs.
 - The site comes from the browser's record of the tab, not from the page, and the approval
   shows it as reported by the browser. Filled values go only to the frame that asked,
   which re-checks its origin first.
@@ -208,40 +293,6 @@ fills the entry's TOTP code, with the same rules as Safari. Security:
   unlocks anything itself.
 
 AutoFill needs the app signed with an Apple Developer team; see [Signing](#signing-autofill-touch-id).
-
----
-
-## AI agent access
-
-AI agents, such as Claude Code or any MCP client or script, can ask for secrets, and **you approve every request in the app** with Touch ID or your Mac password. Full details are in [docs/AI-AGENTS.md](docs/AI-AGENTS.md).
-
-```sh
-# Bundled CLI
-"Password Safe.app/Contents/MacOS/pwsafe-agent" list
-pwsafe-agent exec --reason "publish release" --env GITHUB_TOKEN=github.com -- gh release create v1.2
-pwsafe-agent get --reason "…" "Work.API:password"      # reveal: separate, more explicit approval
-
-# MCP server for Claude Code
-claude mcp add password-safe -- "/Applications/Password Safe.app/Contents/MacOS/pwsafe-agent" mcp
-```
-
-- It's off by default. Turn it on in Manage › **AI Agents…**, then allow each entry individually (Edit › *Allow AI Agent Access*).
-- With several databases open, requests go to the one named with `--db` / the MCP `database` argument, or to the default you choose in AI Agent Access; never just the frontmost window. The prompt and the log show which database.
-- **Inject by default:** secrets go into the command's environment, and any occurrence in its output is replaced with `[REDACTED:NAME]`. The prompt shows the exact command, the reason given, and the requesting process chain (e.g. `pwsafe-agent ← node ← claude`).
-- **Reveal**, which returns the value to the agent, has its own explicit prompt.
-- **Token sources** (Cloudflare, Linode, GitHub App, OAuth 2): the stored credential is never handed out. The agent gets a new token limited to the permissions, resources and minutes it asked for, within limits set on the entry, and the token is revoked when its command finishes. Create one from Manage › AI Agents… › **New Token Source**.
-- Everything one command needs (secrets, files and tokens) is approved together in one prompt.
-- `pwsafe-agent activity` (MCP `read_activity`) reads the access log with filters (source, decision, event, entry, text, time), so an agent can check what happened; it can be turned off in AI Agent Access.
-- Optional 15-minute grants are off by default. They apply only to inject mode and only to the exact same client and command, and are cleared on lock, sleep and quit.
-- **One access log** for AI-agent requests *and* AutoFill and browser-extension fills, approved or denied. Secret values are never recorded: before a record is written, every secret of the open databases and every live token is masked in it. It's kept as `access-audit.jsonl` in the shared app-group container in signed builds, or as `~/Library/Application Support/Password Safe/agent-audit.jsonl` otherwise. It's viewable, filterable by source and text, exportable and clearable in Manage › **Access Log…**, and also in Console with `log stream --predicate 'subsystem == "org.pwsafe.mac.agent"'`.
-
-
-**Skill for Claude Code and Codex:** `integrations/claude-code/password-safe/SKILL.md` teaches a
-coding agent to find secrets with `pwsafe-agent list`, inject them by default, pass files
-through pipes (`--file`) and reveal only as a last resort. It ships inside the app: install it
-from Manage › AI Agents… › Coding Agents (into `~/.claude/skills` and/or `~/.codex/skills`),
-which also has the `claude mcp add` / `codex mcp add` commands. After an app update, Password
-Safe offers to update an installed copy that's out of date.
 
 ---
 
@@ -258,8 +309,8 @@ Safe offers to update an installed copy that's out of date.
 ## Building
 
 ```sh
-git clone <this repo> password-safe
-cd password-safe
+git clone <this repo> agentbroker
+cd agentbroker
 
 # Upstream source (reference, translations, help, C++ oracle)
 git clone --depth 1 https://github.com/pwsafe/pwsafe.git upstream/pwsafe
@@ -271,14 +322,14 @@ swift test
 # App
 cd App
 xcodegen generate
-xcodebuild -project PasswordSafe.xcodeproj -scheme PasswordSafe -configuration Release \
+xcodebuild -project AgentBroker.xcodeproj -scheme AgentBroker -configuration Release \
            -derivedDataPath build CODE_SIGN_IDENTITY=- build
-open "build/Build/Products/Release/Password Safe.app"
+open "build/Build/Products/Release/AgentBroker.app"
 ```
 
-Or open `App/PasswordSafe.xcodeproj` in Xcode and run the **PasswordSafe** scheme. The Xcode project is generated, so edit `App/project.yml`, not the `.xcodeproj`.
+Or open `App/AgentBroker.xcodeproj` in Xcode and run the **AgentBroker** scheme. The Xcode project is generated, so edit `App/project.yml`, not the `.xcodeproj`.
 
-Command-line options, as on Windows: `"Password Safe" [-r] [-c] [--allow-screen-capture] [database.psafe3]`, where `-r` means read-only and `-c` means start without opening a database.
+Command-line options, as on Windows: `"AgentBroker" [-r] [-c] [--allow-screen-capture] [database.psafe3]`, where `-r` means read-only and `-c` means start without opening a database.
 
 ---
 
@@ -301,7 +352,7 @@ python3 Tests/Interop/crosscheck.py     # Swift ⇄ upstream C++ cross-checks (n
 make -C Oracle && make -C Oracle test   # build the upstream C++ core and run its own test suite
 ```
 
-- **Core tests** (Swift Testing, `Tests/PasswordSafeCoreTests`) include ports of the upstream gtest suites:
+- **Core tests** (Swift Testing, `Tests/AgentBrokerCoreTests`) include ports of the upstream gtest suites:
   - Twofish, SHA-1/256 and HMAC vectors;
   - Base32 and TOTP;
   - FileV3, ItemData and AliasShortcut;
@@ -330,16 +381,16 @@ The upstream C++ suite builds and passes on macOS without wxWidgets: 247 of 247 
 ## Project layout
 
 ```
-Package.swift                 SwiftPM: PasswordSafeCore library, pwsafe-swift and pwsafe-agent CLIs
-Sources/PasswordSafeCore/
+Package.swift                 SwiftPM: AgentBrokerCore library, pwsafe-swift and agentbroker-cli CLIs
+Sources/AgentBrokerCore/
   Crypto/                     Twofish, key stretching, TOTP/Base32, password generator (+ gpw trigrams)
   Format/                     V3 reader/writer at raw-field level (lossless)
   Model/                      Entry, PasswordDatabase, history, policies, custom fields, preferences
   Storage/                    Safe saving, backups, safety archive, upstream-compatible lock files
   Editor/ Filters/ Compare/ Validate/ ImportExport/ AutoType/ Agent/
 Sources/pwsafe-swift/         Test/interop CLI (dump, create, resave, rawdump)
-Sources/pwsafe-agent/         AI-agent CLI and MCP server
-Tests/PasswordSafeCoreTests/  Swift Testing suites (+ upstream test vectors)
+Sources/agentbroker-cli/         AI-agent CLI and MCP server
+Tests/AgentBrokerCoreTests/  Swift Testing suites (+ upstream test vectors)
 Tests/Interop/crosscheck.py   Swift ⇄ upstream C++ cross-checks
 App/                          macOS app (XcodeGen: project.yml)
   Sources/App                 App delegate, menus, open/new flows, lock triggers
@@ -363,7 +414,7 @@ upstream/pwsafe/              Upstream source (not committed; clone it as above)
   `tools/po2xcstrings.py` converts the upstream Windows and wxWidgets `.po` files into `App/Resources/Localizable.xcstrings`, covering 19 languages. Re-run it after adding UI strings.
 - Upstream's Windows Korean file is misaligned (many entries translate a different string), so Korean uses the wxWidgets translation only.
 - Strings that exist only in this app are in English until translated.
-- `tools/import_help.py` bundles upstream's HTML help: English, German, Spanish, French, Russian, Slovak and Chinese. Help › Password Safe Help opens it in your language where available.
+- `tools/import_help.py` bundles upstream's HTML help: English, German, Spanish, French, Russian, Slovak and Chinese. Help › AgentBroker Help opens it in your language where available.
 - To pick a language, set it per app in System Settings › General › Language & Region › Applications.
 
 ---
@@ -399,4 +450,6 @@ This project is a derivative of **Password Safe**, © 2003–2026 Rony Shapiro a
 - Password Safe was originally designed by Bruce Schneier.
 - The pronounceable-password trigram data comes from gpw by Tom Van Vleck, Morrie Gasser and Dan Edwards.
 
-This is an independent macOS implementation and isn't an official release of the Password Safe project.
+AgentBroker for macOS © 2026 its contributors, under the same licence.
+
+AgentBroker is an independent project, compatible with Password Safe databases. It isn't an official release of the Password Safe project.

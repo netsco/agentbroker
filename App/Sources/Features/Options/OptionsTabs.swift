@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// One tab of the Options window: its controls plus the OK / Cancel footer
 /// (Windows property sheet buttons).
@@ -88,7 +88,7 @@ struct BackupsTab: View {
         VStack(alignment: .leading, spacing: 12) {
             Toggle(L("Save database immediately after any change"), isOn: m.bool("SaveImmediately"))
                 .disabled(!m.dbEditable)
-                .help(L("If unchecked, you will be prompted to save changes upon exiting Password Safe."))
+                .help(L("If unchecked, you will be prompted to save changes upon exiting AgentBroker."))
             GroupBox(L("Intermediate Backups")) {
                 VStack(alignment: .leading, spacing: 10) {
                     Toggle(L("Create intermediate backups (.ibak) before saving"), isOn: m.bool("BackupBeforeEverySave"))
@@ -177,7 +177,7 @@ struct DisplayTab: View {
     @ObservedObject var m: OptionsModel
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Toggle(L("Always keep Password Safe on top"), isOn: m.bool("AlwaysOnTop"))
+            Toggle(L("Always keep AgentBroker on top"), isOn: m.bool("AlwaysOnTop"))
             Toggle(L("Show Username in Tree View"), isOn: Binding(get: { m.bools["ShowUsernameInTree"] == true }, set: {
                 m.bools["ShowUsernameInTree"] = $0; if !$0 { m.bools["ShowPasswordInTree"] = false }
             })).disabled(!m.dbEditable)
@@ -373,7 +373,7 @@ struct SecurityTab: View {
             Toggle(L("Confirm copy of password to clipboard"), isOn: m.inverse("dontaskquestion"))
             Toggle(L("'Browse to URL' copies password to clipboard"), isOn: m.bool("CopyPasswordWhenBrowseToURL")).disabled(!m.dbEditable)
             Toggle(L("Exclude from screen capture"), isOn: m.bool("ExcludeFromScreenCapture")).disabled(!m.dbEditable)
-                .help(L("Hide Password Safe from screen capture and related apps."))
+                .help(L("Hide AgentBroker from screen capture and related apps."))
             GroupBox(L("Lock password database")) {
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle(L("On minimize"), isOn: m.bool("DatabaseClear"))
@@ -525,7 +525,7 @@ struct SystemTab: View {
                     .disabled(m.bools["UseSystemTray"] != true)
                     Toggle(L("Hide menu bar icon (Hot Key MUST be active)"), isOn: m.bool("HideSystemTray"))
                         .disabled(m.bools["UseSystemTray"] != true)
-                    Toggle(L("Start Password Safe at Login"), isOn: $m.startAtLogin)
+                    Toggle(L("Start AgentBroker at Login"), isOn: $m.startAtLogin)
                 }
                 .padding(6).frame(maxWidth: .infinity, alignment: .leading)
             }

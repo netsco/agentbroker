@@ -1,5 +1,5 @@
 import AppKit
-import PasswordSafeCore
+import AgentBrokerCore
 
 /// List columns (Windows list view / column picker).
 enum Columns {
@@ -78,7 +78,7 @@ enum Columns {
 }
 
 enum TreeDrag {
-    static let type = NSPasteboard.PasteboardType("org.pwsafe.mac.tree-items")
+    static let type = NSPasteboard.PasteboardType("app.agentbroker.tree-items")
 }
 
 extension MainWindowController: NSOutlineViewDataSource, NSOutlineViewDelegate {
