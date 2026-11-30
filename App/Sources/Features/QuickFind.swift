@@ -190,7 +190,7 @@ final class QuickFindModel: ObservableObject {
         QuickFind.close(restoreFocus: false)
         // After the click that started this has finished (a dialog opened inside a SwiftUI
         // click handler can end up with unresponsive buttons).
-        DispatchQueue.main.async { AppController.shared.ensureOpen(list, quietly: true) { QuickFind.show() } }
+        DispatchQueue.main.async { AppController.shared.ensureOpen(list, quietly: true, requester: L("Quick Find")) { QuickFind.show() } }
     }
 
     func unlock(_ s: DatabaseSession) {

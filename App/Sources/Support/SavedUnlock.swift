@@ -136,10 +136,11 @@ enum SavedUnlock {
     /// Several saved passwords with one Touch ID / Mac password prompt: the items are read in
     /// turn with the same authentication context, so only the first read asks. Items whose
     /// protection that one check doesn't satisfy (or that fail) are left out of the result.
-    static func loadAll(_ urls: [URL], completion: @escaping @MainActor ([URL: String]) -> Void) {
+    static func loadAll(_ urls: [URL], requester: String? = nil, completion: @escaping @MainActor ([URL: String]) -> Void) {
         let ctx = LAContext()
-        ctx.localizedReason = urls.count == 1 ? String(format: L("unlock “%@”"), urls[0].lastPathComponent)
+        let what = urls.count == 1 ? String(format: L("unlock “%@”"), DatabaseNames.name(for: urls[0]))
             : String(format: L("unlock %d databases"), urls.count)
+        ctx.localizedReason = requester.map { String(format: L("%@ (requested by %@)"), what, $0) } ?? what
         let items = urls.map { ($0, key($0)) }
         nonisolated(unsafe) let c = ctx
         nonisolated(unsafe) let base = items.map { (u, k) -> (URL, String, [String: Any]) in

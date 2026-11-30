@@ -335,6 +335,8 @@ nonisolated struct PeerInfo: Sendable {
     let chainPaths: [String]
     /// Verified by code signature (audit token): our AutoFill extension, same team as this app.
     var isOurAutoFillExtension = false
+    /// Whether the requester is still waiting for the answer (its connection is open).
+    var isWaiting: @Sendable () -> Bool = { true }
     /// Verified by code identity (audit token cdhash == the bundled helper's): our agentbroker-cli.
     var isBundledAgentHelper = false
     /// Our agentbroker-browser-host (by cdhash), started by a validly signed browser.
@@ -504,6 +506,12 @@ extension AgentBridge {
             return
         }
         let (req, peer, reply) = promptQueue.removeFirst()
+        guard peer.isWaiting() else {
+            // The caller gave up (closed its connection): no prompt for nobody.
+            reply(.init(status: .error, message: "The request was withdrawn."))
+            SavedUnlock.onMainRunLoop { AgentBridge.shared.pumpPrompts() }
+            return
+        }
         promptBusy = true
         var replied = false
         openIfNeeded(req, peer: peer) { AgentBridge.shared.serve(req, peer: peer) { resp in
@@ -537,11 +545,12 @@ extension AgentBridge {
                 pick = closed
             } else { pick = [] }
             guard !pick.isEmpty else { then(); return }
-            AppController.shared.ensureOpen(pick, quietly: true, completion: then)
+            AppController.shared.ensureOpen(pick, quietly: true, requester: peer.summary, completion: then)
         case .autofillList, .autofillSearch:
             guard (peer.isOurAutoFillExtension && autoFillEnabled) || (peer.isBrowserHost && Self.browserExtensionEnabled) else { then(); return }
             let before = AppController.shared.windows.count
-            AppController.shared.ensureOpen(closed, quietly: true) {
+            let who = peer.isBrowserHost ? String(format: L("the %@ extension"), peer.browserName ?? L("browser")) : L("Safari AutoFill")
+            AppController.shared.ensureOpen(closed, quietly: true, requester: who) {
                 // Unlocked just now for this fill: its approval needn't ask for Touch ID again.
                 if AppController.shared.windows.count > before, let src = AgentAuthorization.source(of: peer) {
                     AgentAuthorization.justUnlocked = (src, Date().addingTimeInterval(60))
@@ -902,6 +911,15 @@ nonisolated final class AgentConnectionHandler: @unchecked Sendable {
         buf = buf[..<nl]
         let req = try? JSONDecoder().decode(AgentProtocol.Request.self, from: buf)
         var peer = PeerInfo(pid: pid)
+        // A request queued behind a prompt is dropped if its caller has given up meanwhile.
+        let fd = c
+        peer.isWaiting = {
+            var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            guard poll(&p, 1, 0) > 0 else { return true }
+            if p.revents & Int16(POLLHUP | POLLERR | POLLNVAL) != 0 { return false }
+            var b: UInt8 = 0
+            return recv(fd, &b, 1, MSG_PEEK | MSG_DONTWAIT) != 0
+        }
         peer.isOurAutoFillExtension = haveToken && PeerInfo.verifyAutoFillExtension(token)
         peer.isBundledAgentHelper = haveToken && PeerInfo.verifyBundledAgent(token)
         if haveToken && PeerInfo.verifyBundledHelper(token, named: "agentbroker-browser-host"),

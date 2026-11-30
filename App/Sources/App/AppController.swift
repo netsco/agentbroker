@@ -166,7 +166,7 @@ final class AppController: NSObject {
         DispatchQueue.main.async { self.presentOpen(url: url, readOnly: readOnly) }
     }
 
-    private func presentOpen(url: URL, readOnly: Bool?, then: (@MainActor () -> Void)? = nil) {
+    private func presentOpen(url: URL, readOnly: Bool?, requester: String? = nil, then: (@MainActor () -> Void)? = nil) {
         let key = url.standardizedFileURL.path
         // It may have been opened meanwhile.
         if let existing = windows.first(where: { $0.session.url?.standardizedFileURL.path == key }) {
@@ -174,7 +174,7 @@ final class AppController: NSObject {
         }
         StartPanel.close()
         let ro = readOnly ?? (AppPrefs.shared.bool("DefaultOpenRO") || LaunchOptions.readOnly)
-        MasterPasswordPanel.presentModal(mode: .open(url: url, readOnly: ro)) { [weak self] result in
+        MasterPasswordPanel.presentModal(mode: .open(url: url, readOnly: ro), requester: requester) { [weak self] result in
             guard let self else { return }
             self.opening.remove(key)
             switch result {
@@ -184,7 +184,7 @@ final class AppController: NSObject {
                 if let then {
                     retry = {
                         retried = true
-                        self.presentOpen(url: url, readOnly: readOnly, then: then)
+                        self.presentOpen(url: url, readOnly: readOnly, requester: requester, then: then)
                     }
                 }
                 self.finishOpen(url: url, passphrase: pass, readOnly: readOnly, retry: retry)
@@ -206,7 +206,9 @@ final class AppController: NSObject {
     /// Opens databases when something needs them (Quick Find, AutoFill, an agent): those with a
     /// remembered password all with one Touch ID / Mac password prompt, then an unlock dialog
     /// for each of the rest in turn. `completion` runs once all have been tried.
-    func ensureOpen(_ list: [(url: URL, readOnly: Bool)], quietly: Bool = false, completion: @escaping @MainActor () -> Void = {}) {
+    /// `requester`: who asked (shown in the unlock dialog and the Touch ID prompt).
+    func ensureOpen(_ list: [(url: URL, readOnly: Bool)], quietly: Bool = false, requester: String? = nil,
+                    completion: @escaping @MainActor () -> Void = {}) {
         let openPaths = Set(windows.compactMap { $0.session.url?.standardizedFileURL.path })
         // Each database is opened by one operation at a time: reserve it now, before any
         // (asynchronous) authentication, so a parallel request can't open it twice.
@@ -233,11 +235,11 @@ final class AppController: NSObject {
         // dialog, one after another. A wrong password retries within this same operation.
         func dialogs(_ rest: ArraySlice<(url: URL, readOnly: Bool)>) {
             guard let d = rest.first else { completion(); return }
-            presentOpen(url: d.url, readOnly: d.readOnly) { release(d); dialogs(rest.dropFirst()) }
+            presentOpen(url: d.url, readOnly: d.readOnly, requester: requester) { release(d); dialogs(rest.dropFirst()) }
         }
         let saved = todo.filter { SavedUnlock.isSaved($0.url) }
         guard !saved.isEmpty else { dialogs(todo[...]); return }
-        SavedUnlock.loadAll(saved.map(\.url)) { [weak self] found in
+        SavedUnlock.loadAll(saved.map(\.url), requester: requester) { [weak self] found in
             guard let self else { return }
             var needDialog: [(url: URL, readOnly: Bool)] = []
             for d in todo {

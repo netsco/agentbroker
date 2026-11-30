@@ -29,10 +29,11 @@ enum MasterPasswordPanel {
     }
 
     /// Standalone (no database window yet).
-    static func presentModal(mode: Mode, completion: @escaping (Result) -> Void) {
+    static func presentModal(mode: Mode, requester: String? = nil, completion: @escaping (Result) -> Void) {
         let host = HostedSheet()
         var result: Result = .cancel
-        let view = MasterPasswordView(mode: mode) { r in result = r; NSApp.stopModal() }
+        var view = MasterPasswordView(mode: mode) { r in result = r; NSApp.stopModal() }
+        view.requester = requester
         host.setView(view)
         host.window!.title = "AgentBroker"
         host.window!.center()
@@ -74,6 +75,8 @@ struct MasterPasswordView: View {
 
     let mode: MasterPasswordPanel.Mode
     let onDone: (MasterPasswordPanel.Result) -> Void
+    /// Who asked for the database to be opened (the browser extension, an agent…).
+    var requester: String? = nil
     @State private var pass = ""
     @State private var confirm = ""
     @State private var old = ""
@@ -146,7 +149,12 @@ struct MasterPasswordView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.title3.weight(.semibold))
                     switch mode {
-                    case .open(let url, _): fileLabel(DatabaseNames.name(for: url), url)
+                    case .open(let url, _):
+                        fileLabel(DatabaseNames.name(for: url), url)
+                        if let requester {
+                            Label(String(format: L("Requested by %@"), requester), systemImage: "arrow.down.left.circle")
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        }
                     case .create(let url): fileLabel(url.lastPathComponent, url)
                     case .unlock(let name, let url): fileLabel(name, url)
                     default: EmptyView()
