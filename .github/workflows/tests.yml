@@ -20,3 +20,11 @@ jobs:
         run: swift --version
       - name: Core tests
         run: swift test
+      - name: Pref keys
+        run: python3 tools/check-prefs.py
+      - name: Build the app (unsigned)
+        run: |
+          brew install xcodegen
+          cd App && xcodegen generate
+          xcodebuild -project AgentBroker.xcodeproj -scheme AgentBroker -configuration Debug \
+            -derivedDataPath build-ci CODE_SIGNING_ALLOWED=NO build -quiet
