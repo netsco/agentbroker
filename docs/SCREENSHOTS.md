@@ -1,83 +1,177 @@
 # Screenshots
 
-Taken from a demo database, in light and dark mode (GitHub shows the one matching your theme). Windows are normally excluded from screen
-capture; these were taken with the `--allow-screen-capture` launch option.
-
-## Opening a database
-
-| | |
-|---|---|
-| <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/00-start.png"><img src="screenshots/light/00-start.png" alt="Start window"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/01-unlock.png"><img src="screenshots/light/01-unlock.png" alt="Unlock"></picture> |
-| **Start window**: open or create a database, recent databases on the right. | **Unlock**: master password, read-only, and per-database *Remember in Keychain* (Touch ID or your Mac password). |
-
-## Main window
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/02-main.png"><img src="screenshots/light/02-main.png" alt="Main window"></picture>
-Nested groups, entry icons by kind (TOTP, website, expired), and the details pane with copy
-buttons. The password, one-time code and notes are hidden until revealed, each with its own
-eye button.
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/03-details-revealed.png"><img src="screenshots/light/03-details-revealed.png" alt="Details revealed"></picture>
-Revealed, with the live one-time code and its countdown. With notes revealed, each line gets
-its own copy button on hover.
-
-## Editing entries
-
-| | |
-|---|---|
-| <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/04-editor-basic.png"><img src="screenshots/light/04-editor-basic.png" alt="Basic"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/05-editor-additional.png"><img src="screenshots/light/05-editor-additional.png" alt="Additional"></picture> |
-| **Basic**: group, title, username, password with strength meter and generator, URL, email, notes and custom fields. | **Additional**: AutoType, run command, double-click actions, keyboard shortcut, authenticator secret, password history. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/06-editor-dates.png"><img src="screenshots/light/06-editor-dates.png" alt="Dates and Times"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/07-editor-policy.png"><img src="screenshots/light/07-editor-policy.png" alt="Password Policy"></picture> |
-| **Dates and Times**: expiry (date, days or recurring) and statistics. | **Password Policy**: the database default, a named policy, or the entry's own. |
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/18-generator.png"><img src="screenshots/light/18-generator.png" alt="Password generator"></picture>
-Manage › Generate Password…, with upstream's rules (minimum counts, symbol set, easy-to-read,
-pronounceable, hex).
-
-## Options
-
-| | | |
-|---|---|---|
-| <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/08-options-display.png"><img src="screenshots/light/08-options-display.png" alt="Display"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/09-options-security.png"><img src="screenshots/light/09-options-security.png" alt="Security"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/10-options-shortcuts.png"><img src="screenshots/light/10-options-shortcuts.png" alt="Shortcuts"></picture> |
-| **Display** | **Security**: clipboard, screen capture, locking, unlock difficulty. | **Shortcuts**: application hotkey, Quick Find hotkey, menu and entry shortcuts. |
-
-## Quick Find
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/11-quick-find.png"><img src="screenshots/light/11-quick-find.png" alt="Quick Find"></picture>
-⌃⌥Space from any app: search every unlocked database; ↩ copies the password, ⇧↩ the username,
-⌥↩ the one-time code, ⌘O opens the URL, ⌘↩ shows the entry.
-
-## Browser extension
-
-<picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/17-browser-extension.png"><img src="screenshots/light/17-browser-extension.png" alt="Browser Extension"></picture>
-Manage › Browser Extension…: turn it on and install it in Chrome, Edge, Brave or Firefox,
-step by step.
+Taken from a demo database, in light and dark mode. Windows are normally excluded from
+screen capture; these were taken with the `--allow-screen-capture` launch option.
 
 ## AI agents
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/12-ai-agents-access.png"><img src="screenshots/light/12-ai-agents-access.png" alt="AI Agents – Access"></picture>
-Manage › AI Agents… › Access: the main switch, default database, optional grants, reading the
-log, and the entries agents may request, including token sources.
+### Approval prompt
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/13-token-source-editor.png"><img src="screenshots/light/13-token-source-editor.png" alt="Token source"></picture>
+One prompt for everything a command needs: a secret and a new Cloudflare token (permission, zones, lifetime), with the command and folder. Allow needs Touch ID or your password.
+
+| Light | Dark |
+|---|---|
+| ![Approval prompt, light](screenshots/light/15-agent-request.png) | ![Approval prompt, dark](screenshots/dark/15-agent-request.png) |
+
+### AI Agents › Access
+
+The main switch, default database, optional grants, reading the log, and the entries agents may request, including token sources.
+
+| Light | Dark |
+|---|---|
+| ![AI Agents › Access, light](screenshots/light/12-ai-agents-access.png) | ![AI Agents › Access, dark](screenshots/dark/12-ai-agents-access.png) |
+
+### New token source
+
 New Token Source › Cloudflare opens Add Entry filled in; the limits are custom fields.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/19-token-source-details.png"><img src="screenshots/light/19-token-source-details.png" alt="Token source details"></picture>
-A token source in the details pane: its credential is never handed out, only short-lived
-tokens made from it.
+| Light | Dark |
+|---|---|
+| ![New token source, light](screenshots/light/13-token-source-editor.png) | ![New token source, dark](screenshots/dark/13-token-source-editor.png) |
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/15-agent-request.png"><img src="screenshots/light/15-agent-request.png" alt="Approval prompt"></picture>
-One prompt for everything a command needs: a secret and a new Cloudflare token (permission,
-zones, lifetime), with the command and folder. Allow needs Touch ID or your password.
+### Token source details
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/14-ai-agents-coding.png"><img src="screenshots/light/14-ai-agents-coding.png" alt="Coding Agents"></picture>
-AI Agents › Coding Agents: install the skill for Claude Code or Codex, and the MCP commands.
+Its credential is never handed out, only short-lived tokens made from it.
 
-## Access Log
+| Light | Dark |
+|---|---|
+| ![Token source details, light](screenshots/light/19-token-source-details.png) | ![Token source details, dark](screenshots/dark/19-token-source-details.png) |
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/dark/16-access-log.png"><img src="screenshots/light/16-access-log.png" alt="Access Log"></picture>
-Manage › Access Log…: every fill and agent request, approved or not, filterable by source and
-text. Secret values are never recorded.
+### AI Agents › Coding Agents
+
+Install the skill for Claude Code or Codex, and the MCP commands.
+
+| Light | Dark |
+|---|---|
+| ![AI Agents › Coding Agents, light](screenshots/light/14-ai-agents-coding.png) | ![AI Agents › Coding Agents, dark](screenshots/dark/14-ai-agents-coding.png) |
+
+### Access Log
+
+Every fill and agent request, approved or not, filterable by source and text. Secret values are never recorded.
+
+| Light | Dark |
+|---|---|
+| ![Access Log, light](screenshots/light/16-access-log.png) | ![Access Log, dark](screenshots/dark/16-access-log.png) |
+
+## Opening a database
+
+### Start window
+
+Open or create a database; recent databases on the right.
+
+| Light | Dark |
+|---|---|
+| ![Start window, light](screenshots/light/00-start.png) | ![Start window, dark](screenshots/dark/00-start.png) |
+
+### Unlock
+
+Master password, read-only, and per-database Remember in Keychain (Touch ID or your Mac password).
+
+| Light | Dark |
+|---|---|
+| ![Unlock, light](screenshots/light/01-unlock.png) | ![Unlock, dark](screenshots/dark/01-unlock.png) |
+
+## Main window
+
+### Main window
+
+Nested groups, entry icons by kind, and the details pane. The password, one-time code and notes are hidden until revealed, each with its own eye button.
+
+| Light | Dark |
+|---|---|
+| ![Main window, light](screenshots/light/02-main.png) | ![Main window, dark](screenshots/dark/02-main.png) |
+
+### Details revealed
+
+The live one-time code and its countdown; with notes revealed, each line gets its own copy button on hover.
+
+| Light | Dark |
+|---|---|
+| ![Details revealed, light](screenshots/light/03-details-revealed.png) | ![Details revealed, dark](screenshots/dark/03-details-revealed.png) |
+
+## Editing entries
+
+### Basic
+
+Group, title, username, password with strength meter and generator, URL, email, notes and custom fields.
+
+| Light | Dark |
+|---|---|
+| ![Basic, light](screenshots/light/04-editor-basic.png) | ![Basic, dark](screenshots/dark/04-editor-basic.png) |
+
+### Additional
+
+AutoType, run command, double-click actions, keyboard shortcut, authenticator secret, password history.
+
+| Light | Dark |
+|---|---|
+| ![Additional, light](screenshots/light/05-editor-additional.png) | ![Additional, dark](screenshots/dark/05-editor-additional.png) |
+
+### Dates and Times
+
+Expiry (date, days or recurring) and statistics.
+
+| Light | Dark |
+|---|---|
+| ![Dates and Times, light](screenshots/light/06-editor-dates.png) | ![Dates and Times, dark](screenshots/dark/06-editor-dates.png) |
+
+### Password Policy
+
+The database default, a named policy, or the entry's own.
+
+| Light | Dark |
+|---|---|
+| ![Password Policy, light](screenshots/light/07-editor-policy.png) | ![Password Policy, dark](screenshots/dark/07-editor-policy.png) |
+
+### Password generator
+
+Manage › Generate Password…: minimum counts, symbol set, easy-to-read, pronounceable, hex.
+
+| Light | Dark |
+|---|---|
+| ![Password generator, light](screenshots/light/18-generator.png) | ![Password generator, dark](screenshots/dark/18-generator.png) |
+
+## Options
+
+### Display
+
+| Light | Dark |
+|---|---|
+| ![Display, light](screenshots/light/08-options-display.png) | ![Display, dark](screenshots/dark/08-options-display.png) |
+
+### Security
+
+Clipboard, screen capture, locking, unlock difficulty.
+
+| Light | Dark |
+|---|---|
+| ![Security, light](screenshots/light/09-options-security.png) | ![Security, dark](screenshots/dark/09-options-security.png) |
+
+### Shortcuts
+
+Application hotkey, Quick Find hotkey, menu and entry shortcuts.
+
+| Light | Dark |
+|---|---|
+| ![Shortcuts, light](screenshots/light/10-options-shortcuts.png) | ![Shortcuts, dark](screenshots/dark/10-options-shortcuts.png) |
+
+## Quick Find and the browser
+
+### Quick Find
+
+⌃⌥Space from any app: ↩ copies the password, ⇧↩ the username, ⌥↩ the one-time code, ⌘O opens the URL, ⌘↩ shows the entry.
+
+| Light | Dark |
+|---|---|
+| ![Quick Find, light](screenshots/light/11-quick-find.png) | ![Quick Find, dark](screenshots/dark/11-quick-find.png) |
+
+### Browser Extension
+
+Turn it on and install it in Chrome, Edge, Brave or Firefox, step by step.
+
+| Light | Dark |
+|---|---|
+| ![Browser Extension, light](screenshots/light/17-browser-extension.png) | ![Browser Extension, dark](screenshots/dark/17-browser-extension.png) |
 
 Not shown: Safari's AutoFill panel and the browser extension's in-page panel (they need a
 browser session).

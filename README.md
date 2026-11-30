@@ -13,7 +13,7 @@ It's also a complete, native password manager, compatible with
 [Password Safe](https://pwsafe.org) (`.psafe3`) databases, with Safari AutoFill and a
 browser extension for Chrome, Edge, Brave and Firefox.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/15-agent-request.png"><img src="docs/screenshots/light/15-agent-request.png" alt="One approval for everything a command needs"></picture>
+![One approval for everything a command needs](docs/screenshots/light/15-agent-request.png)
 
 ## Why AgentBroker
 
@@ -38,16 +38,16 @@ claude mcp add agentbroker -- "/Applications/AgentBroker.app/Contents/MacOS/agen
 
 | | |
 |---|---|
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/12-ai-agents-access.png"><img src="docs/screenshots/light/12-ai-agents-access.png" alt="AI Agents settings"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/13-token-source-editor.png"><img src="docs/screenshots/light/13-token-source-editor.png" alt="New token source"></picture> |
+| ![AI Agents settings](docs/screenshots/light/12-ai-agents-access.png) | ![New token source](docs/screenshots/light/13-token-source-editor.png) |
 | **Manage › AI Agents…**: the main switch, entries agents may request, token sources. | **New Token Source**: a Cloudflare parent token with the limits agents must stay within. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/16-access-log.png"><img src="docs/screenshots/light/16-access-log.png" alt="Access Log"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/14-ai-agents-coding.png"><img src="docs/screenshots/light/14-ai-agents-coding.png" alt="Coding Agents"></picture> |
+| ![Access Log](docs/screenshots/light/16-access-log.png) | ![Coding Agents](docs/screenshots/light/14-ai-agents-coding.png) |
 | **Access Log**: every request and fill, filterable, no secret values. | **Coding Agents**: install the skill for Claude Code or Codex, and the MCP commands. |
 
 Full details: [AI agent access](#ai-agent-access) below and [docs/AI-AGENTS.md](docs/AI-AGENTS.md).
 
 ## Also a full password manager
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/02-main.png"><img src="docs/screenshots/light/02-main.png" alt="Main window"></picture>
+![Main window](docs/screenshots/light/02-main.png)
 
 - Reads and writes standard Password Safe V3 databases, so the same file works with Password
   Safe on Windows and Linux and other compatible apps.
