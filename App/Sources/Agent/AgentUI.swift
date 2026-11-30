@@ -162,12 +162,13 @@ struct AgentRequestView: View {
                 Button(mode == .reveal ? L("Reveal…") : (mode == .autofill ? L("Fill…") : L("Allow…"))) { done(true, grant ? 15 : nil) }
             }
         }
-        .padding(20).frame(width: 520)
+        .padding(20).frame(width: 580)
     }
 
     func row(_ k: String, _ v: String, mono: Bool = false) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(k).font(.caption).foregroundStyle(.secondary).frame(width: 100, alignment: .trailing)
+            Text(k).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true).frame(width: 150, alignment: .trailing)
             Text(v).font(mono ? .caption.monospaced() : .callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -181,7 +182,9 @@ extension AuditRecord {
         self.init(source: "agent", event: event)
         client = req?.client; process = peer?.summary; pid = peer?.pid
         op = req?.op.rawValue; mode = req?.mode?.rawValue
-        refs = req?.refs?.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.service):\($0.value.field)" }
+        let secretRefs = req?.refs?.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.service):\($0.value.field)" } ?? []
+        let tokenRefs = req?.tokens?.sorted { $0.key < $1.key }.map { "\($0.key)=token from \($0.value.service)" } ?? []
+        refs = (secretRefs + tokenRefs).isEmpty ? nil : secretRefs + tokenRefs
         reason = req?.reason; command = req?.command
         self.decision = decision; self.method = method; self.entries = entries; self.detail = detail
     }
@@ -420,12 +423,12 @@ private struct AgentClientsTab: View {
     var body: some View {
         Form {
             Section {
-                Text(L("The password-safe skill teaches coding agents to get credentials from Password Safe: injected into commands by default, passed as files through pipes instead of temporary files, and revealed only as a last resort. You still approve every request."))
+                Text(L("The password-safe skill teaches coding agents to get credentials from Password Safe: injected into commands by default, passed as files through pipes instead of temporary files, short-lived tokens from token sources, and revealed only as a last resort. It can also check the access log. You still approve every request."))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 ForEach(ClaudeSkillInstaller.Client.allCases) { c in skillRow(c) }
             } header: { Text(L("Skill")) }
             Section(L("MCP server")) {
-                Text(L("Tools: list_services, run_with_secrets (inject; files through pipes) and reveal_secret."))
+                Text(L("Tools: list_services, run_with_secrets (inject; files through pipes; short-lived tokens from token sources), read_activity (the access log) and reveal_secret."))
                     .font(.caption).foregroundStyle(.secondary)
                 commandRow("Claude Code", "claude mcp add password-safe -- \(ClaudeSkillInstaller.shellQuote(cli)) mcp")
                 commandRow("Codex", "codex mcp add password-safe -- \(ClaudeSkillInstaller.shellQuote(cli)) mcp")

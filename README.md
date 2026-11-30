@@ -11,6 +11,10 @@ Windows version: the same screens, settings and behaviour, in native Mac control
 > but some Windows features are still in progress. See [docs/PARITY.md](docs/PARITY.md)
 > for the item-by-item checklist.
 
+![Password Safe main window](docs/screenshots/02-main.png)
+
+More screenshots, one per window: [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
+
 ---
 
 ## Contents

@@ -74,7 +74,7 @@ public struct ResolvedToken: Hashable, Sendable {
         var parts = [provider.displayName + " token"]
         parts.append(permissions.joined(separator: ", "))
         if !resources.isEmpty { parts.append(resources.joined(separator: ", ")) }
-        else if provider == .cloudflare { parts.append("all zones; account permissions account-wide") }
+        else if provider == .cloudflare { parts.append("all zones") }
         else if provider == .githubApp { parts.append("all repositories of the installation") }
         parts.append(provider == .oauth2 ? "up to \(ttlMinutes) min (set by the server)" : "\(ttlMinutes) min")
         return parts.joined(separator: " · ")

@@ -259,7 +259,7 @@ final class AgentBridge {
                 let items = resolved.map { ($0.name, $0.ref.field, $0.entry) }
                     + tokens.map { ($0.name, Self.tokenItemPrefix + $0.token.summary, $0.entry) }
                 guard let decision = AgentAuthorization.ask(request: req, mode: mode, peer: peer, items: items, session: s) else {
-                    logRecord(.init(event: "request", peer: peer, req: req, decision: "denied", entries: resolved.map { $0.entry.title }))
+                    logRecord(.init(event: "request", peer: peer, req: req, decision: "denied", entries: resolved.map { $0.entry.title } + tokens.map { $0.entry.title }))
                     return .init(status: .denied, message: "The user denied the request.")
                 }
                 how = decision.method
