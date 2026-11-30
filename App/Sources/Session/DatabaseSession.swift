@@ -201,6 +201,7 @@ final class DatabaseSession: ObservableObject {
         Clipboard.shared.clearIfOurs()
         AgentGrants.shared.revokeAll()
         MintedTokens.shared.revokeAll(for: self)
+        AgentAuthorization.justUnlocked = nil
         AttachmentSupport.closeAll()
         ReportMenu.shared.clearAll()           // reports may contain entry details
         document.forgetPassphrase()            // re-authenticated against the file on unlock

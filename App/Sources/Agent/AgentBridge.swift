@@ -534,7 +534,14 @@ extension AgentBridge {
             AppController.shared.ensureOpen(pick, quietly: true, completion: then)
         case .autofillList, .autofillSearch:
             guard peer.isOurAutoFillExtension || peer.isBrowserHost else { then(); return }
-            AppController.shared.ensureOpen(closed, quietly: true, completion: then)
+            let before = AppController.shared.windows.count
+            AppController.shared.ensureOpen(closed, quietly: true) {
+                // Unlocked just now for this fill: its approval needn't ask for Touch ID again.
+                if AppController.shared.windows.count > before, let src = AgentAuthorization.source(of: peer) {
+                    AgentAuthorization.justUnlocked = (src, Date().addingTimeInterval(60))
+                }
+                then()
+            }
         default:
             then()
         }

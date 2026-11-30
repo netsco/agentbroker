@@ -11,6 +11,16 @@ enum AgentAuthorization {
     struct Decision { var method: String; var grantMinutes: Int? }
     static var inProgress = false
 
+    /// You just proved you're present by unlocking a database for a fill (Touch ID, Mac
+    /// password or master password): the next fill approval from that same source, within a
+    /// minute, needs only the Allow click. Used once.
+    static var justUnlocked: (source: String, until: Date)?
+    static func source(of peer: PeerInfo) -> String? {
+        if peer.isBrowserHost { return "browser:" + (peer.browserName ?? "") }
+        if peer.isOurAutoFillExtension { return "autofill" }
+        return nil
+    }
+
     /// Shows the request, then requires Touch ID / Mac password (or the master password
     /// if LocalAuthentication is unavailable). Returns nil if denied.
     static func ask(request: AgentProtocol.Request, mode: AgentProtocol.Mode, peer: PeerInfo,
@@ -62,6 +72,10 @@ enum AgentAuthorization {
         case .reveal: reason = String(format: L("reveal a secret from \"%@\" to an AI agent"), items.first?.entry.title ?? "")
         case .autofill: reason = String(format: L("fill your login for %@"), items.first?.name ?? "")
         case .inject: reason = L("let an AI agent use secrets from AgentBroker")
+        }
+        if mode == .autofill, let j = justUnlocked, Date() < j.until, j.source == source(of: peer) {
+            justUnlocked = nil
+            return Decision(method: "unlocked for this fill", grantMinutes: nil)
         }
         if let method = authenticate(reason: reason) { return Decision(method: method, grantMinutes: result.grant) }
         // Fallback: master password.
