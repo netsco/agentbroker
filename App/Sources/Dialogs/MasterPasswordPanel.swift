@@ -62,6 +62,16 @@ final class HostedSheet: NSWindowController {
 }
 
 struct MasterPasswordView: View {
+    /// The database's name, and the folder it's in (full path, ~ for home) underneath.
+    @ViewBuilder func fileLabel(_ name: String, _ url: URL?) -> some View {
+        Text(name).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+        if let url {
+            Text((url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath)
+                .font(.caption).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.head)
+                .help(url.path).textSelection(.enabled)
+        }
+    }
+
     let mode: MasterPasswordPanel.Mode
     let onDone: (MasterPasswordPanel.Result) -> Void
     @State private var pass = ""
@@ -135,15 +145,11 @@ struct MasterPasswordView: View {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 56, height: 56)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.title3.weight(.semibold))
-                    Group {
-                        switch mode {
-                        case .open(let url, _): Text(url.lastPathComponent).help(url.path)
-                        case .unlock(let name, _): Text(name)
-                        case .create(let url): Text(url.lastPathComponent).help(url.path)
-                        default: EmptyView()
-                        }
+                    switch mode {
+                    case .open(let url, _), .create(let url): fileLabel(url.lastPathComponent, url)
+                    case .unlock(let name, let url): fileLabel(name, url)
+                    default: EmptyView()
                     }
-                    .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
             }
 

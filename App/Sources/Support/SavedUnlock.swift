@@ -24,12 +24,6 @@ enum SavedUnlock {
     static var biometrics: Bool {
         LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
     }
-    /// Whether this Mac has Touch ID at all (enrolled or not, keyboard asleep or not).
-    private static var hasTouchIDHardware: Bool {
-        let ctx = LAContext(); var err: NSError?
-        _ = ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &err)
-        return ctx.biometryType == .touchID
-    }
     static var buttonTitle: String { biometrics ? L("Unlock with Touch ID") : L("Unlock with Mac Password") }
     static var rememberDetail: String {
         biometrics ? L("Unlock this database with Touch ID next time.") : L("Unlock this database with your Mac password next time.")
@@ -68,7 +62,9 @@ enum SavedUnlock {
         switch existing {
         case touchIDMarker?: useTouchID = true
         case presenceMarker?: useTouchID = false
-        default: useTouchID = biometrics || hasTouchIDHardware
+        // New: Touch ID if it can be used now, else the Mac password. (A Mac that supports a
+        // Touch ID keyboard but has none paired, or a sleeping one, gets the Mac password.)
+        default: useTouchID = biometrics
         }
         guard !useTouchID || biometrics else {
             throw NSError(domain: "AgentBroker", code: 2, userInfo: [NSLocalizedDescriptionKey:

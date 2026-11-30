@@ -217,6 +217,13 @@ final class RecentMenuDelegate: NSObject, NSMenuDelegate {
     static let shared = RecentMenuDelegate()
     static let submenuTag = 7101, inlineTag = 7102
 
+    /// The folder a database is in, under its name: databases often share a name, and the
+    /// folder says which one it is.
+    static func showFolder(of u: URL, on i: NSMenuItem) {
+        let folder = (u.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
+        if #available(macOS 14.4, *) { i.subtitle = folder } else { i.title += " — " + u.deletingLastPathComponent().lastPathComponent }
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         if let sub = menu.items.first(where: { $0.tag == Self.submenuTag }) {
             // The File menu: Windows "Recent Databases on File Menu rather than as a sub-menu".
@@ -228,6 +235,7 @@ final class RecentMenuDelegate: NSObject, NSMenuDelegate {
             for (n, u) in RecentDatabases.shared.urls.enumerated() {
                 let i = NSMenuItem(title: "\(n + 1) \(u.lastPathComponent)", action: #selector(AppController.openRecent(_:)), keyEquivalent: "")
                 i.target = AppController.shared; i.representedObject = u; i.toolTip = u.path; i.tag = Self.inlineTag
+                Self.showFolder(of: u, on: i)
                 menu.insertItem(i, at: idx); idx += 1
             }
             let sep = NSMenuItem.separator(); sep.tag = Self.inlineTag
@@ -239,6 +247,7 @@ final class RecentMenuDelegate: NSObject, NSMenuDelegate {
             let i = NSMenuItem(title: u.lastPathComponent, action: #selector(AppController.openRecent(_:)), keyEquivalent: "")
             i.target = AppController.shared; i.representedObject = u; i.toolTip = u.path
             i.image = NSWorkspace.shared.icon(forFile: u.path); i.image?.size = NSSize(width: 16, height: 16)
+            Self.showFolder(of: u, on: i)
             menu.addItem(i)
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }

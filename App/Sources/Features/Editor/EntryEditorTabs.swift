@@ -11,7 +11,7 @@ struct EntryEditorView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(m.headerTitle).font(.headline).lineLimit(1).truncationMode(.middle)
+            EditorBreadcrumb(m: m)
             TabView(selection: $m.tab) {
                 AEBasicTab(m: m, window: window).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).padding(.top, 6).tabItem { Text(L("Basic")) }.tag(EntryEditorModel.Tab.basic)
                 AEAdditionalTab(m: m).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).padding(.top, 6).tabItem { Text(L("Additional")) }.tag(EntryEditorModel.Tab.additional)
@@ -588,4 +588,32 @@ struct AEAttachmentTab: View {
         AttachmentSupport.export(title: a.title, fileName: a.fileName, mediaType: a.mediaType, data: a.content,
                                  times: (a.created, a.modified), on: w)
     }
+}
+
+
+/// The editor's header: "Edit Entry", then the entry as a breadcrumb (Group › Subgroup ›
+/// Title) with its username underneath.
+private struct EditorBreadcrumb: View {
+    @ObservedObject var m: EntryEditorModel
+    var body: some View {
+        if m.isNew {
+            Text(L("Add Entry")).font(.headline)
+        } else {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(m.readOnly ? L("View Entry") : L("Edit Entry")).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 5) {
+                    ForEach(Array(groups.enumerated()), id: \.offset) { _, g in
+                        Text(g).foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+                    }
+                    Text(m.original.title.isEmpty ? L("(untitled)") : m.original.title).fontWeight(.semibold)
+                }
+                .font(.title3).lineLimit(1).truncationMode(.head)
+                if !m.original.username.isEmpty {
+                    Text(m.original.username).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+            }
+        }
+    }
+    private var groups: [String] { m.original.group.isEmpty ? [] : m.original.group.components(separatedBy: ".") }
 }

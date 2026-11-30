@@ -96,19 +96,21 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let img = NSImage(size: size, flipped: false) { r in
             let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
             let sym = symbol.withSymbolConfiguration(cfg) ?? symbol
-            let tint = NSColor.labelColor.withAlphaComponent(0.55)
+            let tint = NSColor.black
             let tinted = NSImage(size: sym.size, flipped: false) { rr in
                 sym.draw(in: rr); tint.set(); rr.fill(using: .sourceAtop); return true
             }
             tinted.draw(in: NSRect(x: 0, y: (r.height - sym.size.height) / 2, width: sym.size.width, height: sym.size.height))
             let text = "\(id)" as NSString
             let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10, weight: .heavy),
-                                                        .foregroundColor: locked ? NSColor.systemRed : NSColor.controlAccentColor]
+                                                        .foregroundColor: NSColor.black]
             let ts = text.size(withAttributes: attrs)
             text.draw(at: NSPoint(x: r.width - ts.width, y: 0), withAttributes: attrs)
             return true
         }
-        img.isTemplate = false
+        // A template image, like every other menu-bar icon: macOS draws it in the menu bar's
+        // own colour (light or dark, highlighted or not).
+        img.isTemplate = true
         return img
     }
 
@@ -125,6 +127,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         for wc in windows {
             let s = wc.session
             let header = NSMenuItem(title: (s.databaseID > 0 ? "[\(s.databaseID)] " : "") + s.displayName + (s.isReadOnly ? " [" + L("Read-only") + "]" : ""), action: #selector(showWindow(_:)), keyEquivalent: "")
+            // The folder it's in, underneath: same-named databases are told apart by folder.
+            if let u = s.url { RecentMenuDelegate.showFolder(of: u, on: header); header.toolTip = u.path }
             header.target = self; header.representedObject = wc
             header.image = NSImage(systemSymbolName: s.isLocked ? "lock.fill" : "lock.open", accessibilityDescription: nil)
             menu.addItem(header)
@@ -133,9 +137,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             lock.indentationLevel = 1
             menu.addItem(lock)
             if !s.isLocked { addRecentEntries(to: menu, for: wc) }
-            let dbid = NSMenuItem(title: L("Set Database ID…"), action: #selector(setDatabaseID(_:)), keyEquivalent: "")
-            dbid.target = self; dbid.representedObject = wc; dbid.indentationLevel = 1
-            menu.addItem(dbid)
             let close = NSMenuItem(title: L("Close"), action: #selector(closeDatabase(_:)), keyEquivalent: "")
             close.target = self; close.representedObject = wc; close.indentationLevel = 1
             menu.addItem(close)
@@ -168,9 +169,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let entries = s.db.recentlyUsed.compactMap(s.entry).prefix(maxN)
         guard !entries.isEmpty else { return }
         let head = NSMenuItem(title: L("Recent Entries"), action: nil, keyEquivalent: "")
-        head.isEnabled = false; head.indentationLevel = 1
-        head.attributedTitle = NSAttributedString(string: L("Recent Entries"), attributes: [
-            .font: NSFont.menuFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.secondaryLabelColor])
+        head.image = NSImage(systemSymbolName: "clock", accessibilityDescription: nil)
+        head.indentationLevel = 1
+        let sub = NSMenu()
+        head.submenu = sub
         menu.addItem(head)
         for e in entries {
             let it = NSMenuItem(title: e.title.isEmpty ? L("(untitled)") : e.title, action: nil, keyEquivalent: "")
@@ -178,12 +180,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             if #available(macOS 14.4, *) { it.subtitle = detail.isEmpty ? nil : detail }
             else if !detail.isEmpty { it.toolTip = detail }
             it.image = NSImage(systemSymbolName: "key", accessibilityDescription: nil)
-            it.indentationLevel = 1
             it.submenu = entryMenu(e, wc: wc)
-            menu.addItem(it)
+            sub.addItem(it)
         }
-        let clear = add(menu, L("Clear Recent Entries"), #selector(clearRecent(_:)), wc)
-        clear.indentationLevel = 1
+        sub.addItem(.separator())
+        add(sub, L("Clear Recent Entries"), #selector(clearRecent(_:)), wc)
     }
 
     private struct Target { let wc: MainWindowController; let uuid: UUID }
