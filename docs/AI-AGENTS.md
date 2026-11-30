@@ -19,6 +19,15 @@ The CLI is bundled at `AgentBroker.app/Contents/MacOS/agentbroker-cli`.
 MCP (Claude Code): `claude mcp add agentbroker -- "/Applications/AgentBroker.app/Contents/MacOS/agentbroker-cli" mcp`
 Tools: `list_services`, `run_with_secrets` (inject; output is redacted), `reveal_secret` (discouraged).
 
+## Databases that aren't open yet
+With *Start hidden in the menu bar* or *Reopen all databases* (Options › System), AgentBroker
+remembers the databases from last session. A request that names one that isn't open (`--db`,
+or the default database for agents) unlocks it first, in the background: one Touch ID / Mac
+password prompt if its password is remembered, otherwise the unlock dialog, which says which
+program asked. Only a request that could be served can trigger this (from the bundled
+agentbroker-cli, with something requested). A request whose caller gives up while waiting
+behind another prompt is dropped.
+
 ## Several databases open
 Requests are served from: the database the request names (`agentbroker-cli --db NAME …`,
 or the `database` argument of the MCP tools; NAME = database name or file name), else the

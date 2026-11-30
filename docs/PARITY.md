@@ -181,3 +181,7 @@ System: [ ] menu bar extra (tray) on/off; recent entries N; MRU N; MRU on File m
 - [x] Token sources: short-lived tokens minted per command (Cloudflare, Linode, GitHub App, OAuth 2), revoked afterwards
 - [x] Access Log window (Manage › Access Log…); `agentbroker-cli activity` / MCP `read_activity` with filters
 - [x] Records are masked for secrets before they are written
+- [x] Start hidden in the menu bar; reopen all databases; databases opened on demand (Quick Find, AutoFill, browser extension, agents), one Touch ID prompt for several
+- [x] Database colours (avatar, list tint, Quick Find, menu bar, unlock/approval windows, extensions); names shown while locked
+- [x] Quick Find database filters
+- [x] Updates from GitHub releases (manual check; optional daily check / auto-install), signature and notarisation verified

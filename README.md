@@ -60,6 +60,9 @@ Full details: [AI agent access](#ai-agent-access) below and [docs/AI-AGENTS.md](
   and Firefox, every fill approved and logged.
 - Quick Find (⌃⌥Space) from any app, Touch ID unlock per database, and a Safety Archive of
   automatic backups.
+- Works quietly in the menu bar: databases open on demand when the browser, an agent or
+  Quick Find needs one, with one Touch ID prompt for all of them.
+- A colour per database, shown wherever the database appears.
 
 More screenshots, one per window: [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
 
@@ -184,7 +187,11 @@ AgentBroker offers to update an installed copy that's out of date.
 - An **Access Log** window (Manage › Access Log…) for every fill and agent request, with no secret values.
 - The details pane hides the password, one-time code and notes separately, with a copy button per notes line.
 - **Quick Find** (⌃⌥Space from any app, changeable in Options › Shortcuts): search every unlocked database and copy the password (↩), username (⇧↩) or one-time code (⌥↩), open the URL (⌘O) or show the entry (⌘↩).
-- Per-database **Remember in Keychain**: unlock with Touch ID (or your Mac password).
+- Per-database **Remember in Keychain**: unlock with Touch ID (or your Mac password). Several databases unlock with one prompt.
+- **Start hidden in the menu bar** and **open databases on demand** (Options › System): nothing opens at launch; Quick Find, Safari AutoFill, the browser extension and agent requests unlock a database from last session when they need it, in the background, and the prompt says who asked. *Reopen all databases* reopens everything at launch instead. The menu-bar menu lists every database with Unlock and Close.
+- **Database colours** (File › Properties): an avatar with the database's initial before the window title, a light tint on the entry list, and the same colour in Quick Find, the menu bar, the unlock and approval windows, the browser extension and Safari's AutoFill list. Locked databases are shown by their own name.
+- **Quick Find filters:** a chip per database to include or leave it out of the search; closed databases unlock from their chip.
+- **Updates** from GitHub releases: *AgentBroker › Check for Updates…*, and optional daily checks or automatic installs (Options › System, off by default). Only updates signed by the same developer and notarised by Apple are installed.
 - A Safety Archive of automatic backups ([below](#data-safety-saving-and-backups)).
 - Locking on screen lock, sleep and system-wide idle time.
 - Windows can be excluded from screen capture (on by default, as upstream).

@@ -65,7 +65,7 @@ Open or create a database; recent databases on the right.
 
 ### Unlock
 
-Master password, read-only, and per-database Remember in Keychain (Touch ID or your Mac password).
+The database's name and colour, read-only, and per-database Remember in Keychain (Touch ID or your Mac password).
 
 | Light | Dark |
 |---|---|
@@ -75,7 +75,7 @@ Master password, read-only, and per-database Remember in Keychain (Touch ID or y
 
 ### Main window
 
-Nested groups, entry icons by kind, and the details pane. The password, one-time code and notes are hidden until revealed, each with its own eye button.
+The database's colour as an avatar before the title and a tint on the list; nested groups, entry icons by kind, and the details pane. The password, one-time code and notes are hidden until revealed, each with its own eye button.
 
 | Light | Dark |
 |---|---|
@@ -155,11 +155,19 @@ Application hotkey, Quick Find hotkey, menu and entry shortcuts.
 |---|---|
 | ![Shortcuts, light](screenshots/light/10-options-shortcuts.png) | ![Shortcuts, dark](screenshots/dark/10-options-shortcuts.png) |
 
+### System
+
+Menu bar, start hidden, reopen all databases, recent databases and updates.
+
+| Light | Dark |
+|---|---|
+| ![System, light](screenshots/light/20-options-system.png) | ![System, dark](screenshots/dark/20-options-system.png) |
+
 ## Quick Find and the browser
 
 ### Quick Find
 
-⌃⌥Space from any app: ↩ copies the password, ⇧↩ the username, ⌥↩ the one-time code, ⌘O opens the URL, ⌘↩ shows the entry.
+⌃⌥Space from any app, with a chip per database to filter the search and results coloured by database: ↩ copies the password, ⇧↩ the username, ⌥↩ the one-time code, ⌘O opens the URL, ⌘↩ shows the entry.
 
 | Light | Dark |
 |---|---|
