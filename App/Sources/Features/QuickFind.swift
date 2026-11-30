@@ -77,6 +77,8 @@ final class QuickFindPanel: NSPanel {
         isReleasedWhenClosed = false
         sharingType = LaunchOptions.allowScreenCapture ? .readOnly : .none
         let host = NSHostingView(rootView: QuickFindView(model: model))
+        // The panel has no visible title bar: don't leave room for one at the top.
+        host.safeAreaRegions = []
         contentView = host
     }
 
