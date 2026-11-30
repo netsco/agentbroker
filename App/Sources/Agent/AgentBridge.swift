@@ -531,10 +531,10 @@ extension AgentBridge {
                 pick = closed
             } else { pick = [] }
             guard !pick.isEmpty else { then(); return }
-            AppController.shared.ensureOpen(pick, completion: then)
+            AppController.shared.ensureOpen(pick, quietly: true, completion: then)
         case .autofillList, .autofillSearch:
             guard peer.isOurAutoFillExtension || peer.isBrowserHost else { then(); return }
-            AppController.shared.ensureOpen(closed, completion: then)
+            AppController.shared.ensureOpen(closed, quietly: true, completion: then)
         default:
             then()
         }

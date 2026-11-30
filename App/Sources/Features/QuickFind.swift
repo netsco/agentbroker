@@ -182,7 +182,7 @@ final class QuickFindModel: ObservableObject {
     /// brings Quick Find back to search them.
     func openOnDemand(_ list: [(url: URL, readOnly: Bool)]) {
         QuickFind.close(restoreFocus: false)
-        AppController.shared.ensureOpen(list) { QuickFind.show() }
+        AppController.shared.ensureOpen(list, quietly: true) { QuickFind.show() }
     }
 
     func unlock(_ s: DatabaseSession) {

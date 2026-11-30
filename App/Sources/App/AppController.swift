@@ -133,6 +133,9 @@ final class AppController: NSObject {
         open(url: u)
     }
 
+    /// Set while databases are opened for the browser, an agent or Quick Find.
+    var openQuietly = false
+
     /// Databases with an unlock dialog showing or about to show.
     private var opening: Set<String> = []
 
@@ -179,11 +182,23 @@ final class AppController: NSObject {
     /// Opens databases when something needs them (Quick Find, AutoFill, an agent): those with a
     /// remembered password all with one Touch ID / Mac password prompt, then an unlock dialog
     /// for each of the rest in turn. `completion` runs once all have been tried.
-    func ensureOpen(_ list: [(url: URL, readOnly: Bool)], completion: @escaping @MainActor () -> Void = {}) {
+    func ensureOpen(_ list: [(url: URL, readOnly: Bool)], quietly: Bool = false, completion: @escaping @MainActor () -> Void = {}) {
         let openPaths = Set(windows.compactMap { $0.session.url?.standardizedFileURL.path })
         let todo = list.filter { !openPaths.contains($0.url.standardizedFileURL.path) }
         guard !todo.isEmpty else { completion(); return }
-        NSApp.activate(ignoringOtherApps: true)
+        // Quietly: database windows stay hidden and the app you were in gets focus back.
+        let previous = NSWorkspace.shared.frontmostApplication
+        if quietly { openQuietly = true }
+        let completion: @MainActor () -> Void = { [weak self] in
+            if quietly {
+                self?.openQuietly = false
+                if let previous, previous != NSRunningApplication.current, !previous.isTerminated {
+                    NSApp.yieldActivation(to: previous); previous.activate()
+                }
+            }
+            completion()
+        }
+        if !quietly { NSApp.activate(ignoringOtherApps: true) }
         let saved = todo.filter { SavedUnlock.isSaved($0.url) }
         func dialogs(_ rest: ArraySlice<(url: URL, readOnly: Bool)>) {
             guard let d = rest.first else { completion(); return }
@@ -267,7 +282,8 @@ final class AppController: NSObject {
             w.setFrameTopLeftPoint(w.cascadeTopLeft(from: NSPoint(x: last.frame.minX, y: last.frame.maxY)))
         }
         windows.append(wc)
-        wc.showWindow(nil)
+        // Opened for the browser, an agent or Quick Find: ready, but not put in front of you.
+        if !openQuietly { wc.showWindow(nil) }
         if AppPrefs.shared.bool("FindToolBarActive") { wc.findBar.show() }
         StatusItemController.shared.update()
     }
