@@ -6,7 +6,7 @@ import Foundation
 /// Keychain items (remembered master passwords, AutoFill Touch ID) belong to the old app's
 /// access group and can't be read; they are turned on again from the app.
 enum LegacyMigration {
-    static let oldDefaultsDomain = "org.pwsafe.mac.PasswordSafe" as CFString
+    static var oldDefaultsDomain: CFString { "org.pwsafe.mac.PasswordSafe" as CFString }
     private static let doneKey = "MigratedFromPasswordSafe"
 
     static func run() {

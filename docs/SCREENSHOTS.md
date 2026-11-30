@@ -2,6 +2,7 @@
 
 Taken from a demo database, in light and dark mode. Windows are normally excluded from
 screen capture; these were taken with the `--allow-screen-capture` launch option.
+Retake them with `tools/screenshots.sh` (see the script for the demo databases it needs).
 
 ## AI agents
 
