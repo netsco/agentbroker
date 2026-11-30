@@ -524,8 +524,14 @@ final class MCPServer {
         case "list_services":
             let r = Bridge.send(.init(op: .list, client: client, database: a["database"] as? String))
             guard r.status == .ok else { return text(r.message ?? r.status.rawValue, error: true) }
-            let lines = (r.services ?? []).map { s in
-                "- \(s.group.isEmpty ? s.name : s.group + "." + s.name)" + (s.database.map { "  [\($0)]" } ?? "") + (s.url.isEmpty ? "" : "  url: \(s.url)") + (s.username.isEmpty ? "" : "  user: \(s.username)") + "  fields: \(s.fields.joined(separator: ", "))"
+            let lines = (r.services ?? []).map { (s: AgentProtocol.ServiceInfo) -> String in
+                let name: String = s.group.isEmpty ? s.name : s.group + "." + s.name
+                var line = "- " + name
+                if let db = s.database { line += "  [" + db + "]" }
+                if !s.url.isEmpty { line += "  url: " + s.url }
+                if !s.username.isEmpty { line += "  user: " + s.username }
+                line += "  fields: " + s.fields.joined(separator: ", ")
+                return line
             }
             return text(lines.isEmpty ? "No entries are available to agents. Ask the user to allow agent access for the entries you need (in AgentBroker: select the entry › Allow AI Agent Access)." : lines.joined(separator: "\n"))
         case "run_with_secrets":
