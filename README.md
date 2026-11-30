@@ -13,6 +13,8 @@ It's also a complete, native password manager, compatible with
 [Password Safe](https://pwsafe.org) (`.psafe3`) databases, with Safari AutoFill and a
 browser extension for Chrome, Edge, Brave and Firefox.
 
+**[Download the latest release](https://github.com/netsco/agentbroker/releases/latest)** (signed and notarised; macOS 14 or later). Unzip and move AgentBroker.app to Applications.
+
 ![One approval for everything a command needs](docs/screenshots/light/15-agent-request.png)
 
 ## Why AgentBroker
