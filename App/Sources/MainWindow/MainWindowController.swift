@@ -13,7 +13,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// A light wash of the database's colour behind the entry list (DatabaseColours).
     func listTint(_ c: NSColor?) {
         if originalListBackground == nil { originalListBackground = outline.backgroundColor }
-        outline.backgroundColor = c.map { originalListBackground!.blended(withFraction: 0.12, of: $0.withAlphaComponent(1)) ?? $0 }
+        outline.backgroundColor = c.map { originalListBackground!.blended(withFraction: 0.05, of: $0.withAlphaComponent(1)) ?? $0 }
             ?? originalListBackground!
     }
     private var originalListBackground: NSColor?
@@ -127,16 +127,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         detail.owner = self
 
         // Left: entries (+ find bar). Right: detail pane. Bottom: status bar.
-        let left = NSView()
-        for v in [scroll, findBar] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; left.addSubview(v) }
+        // A vertical stack: when the find bar is hidden it takes no space (the list fills it).
+        let left = NSStackView(views: [scroll, findBar])
+        left.orientation = .vertical
+        left.spacing = 0
+        left.alignment = .leading
+        left.distribution = .fill
+        left.detachesHiddenViews = true
+        left.setHuggingPriority(.defaultLow, for: .vertical)
+        scroll.setContentHuggingPriority(.defaultLow, for: .vertical)
+        findBar.setContentHuggingPriority(.required, for: .vertical)
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: left.topAnchor),
-            scroll.leadingAnchor.constraint(equalTo: left.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: left.trailingAnchor),
-            findBar.topAnchor.constraint(equalTo: scroll.bottomAnchor),
-            findBar.leadingAnchor.constraint(equalTo: left.leadingAnchor),
-            findBar.trailingAnchor.constraint(equalTo: left.trailingAnchor),
-            findBar.bottomAnchor.constraint(equalTo: left.bottomAnchor),
+            scroll.widthAnchor.constraint(equalTo: left.widthAnchor),
+            findBar.widthAnchor.constraint(equalTo: left.widthAnchor),
             left.widthAnchor.constraint(greaterThanOrEqualToConstant: 200),
         ])
         let detailHost = NSHostingView(rootView: EntryDetailView(model: detail))

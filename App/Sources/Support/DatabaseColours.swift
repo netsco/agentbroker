@@ -119,28 +119,32 @@ struct DatabaseColourPicker: View {
 }
 
 extension MainWindowController {
-    /// The database's colour across the window: a solid bar under the toolbar and a light
-    /// wash behind the entry list (nothing when it has no colour).
+    /// The database's colour in the title bar: a rounded square with the database's initial,
+    /// just before the title, and a light tint behind the entry list.
     func updateColourAccessory() {
         guard let w = window else { return }
-        let c = DatabaseColours.colour(for: session.url).nsColor
-        let existing = w.titlebarAccessoryViewControllers.firstIndex { $0.identifier?.rawValue == "colour" }
-        if let c {
-            let bar: NSView
-            if let i = existing { bar = w.titlebarAccessoryViewControllers[i].view }
-            else {
-                bar = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 4))
-                bar.wantsLayer = true
-                let acc = NSTitlebarAccessoryViewController()
-                acc.identifier = NSUserInterfaceItemIdentifier("colour")
-                acc.view = bar
-                acc.layoutAttribute = .bottom
-                w.addTitlebarAccessoryViewController(acc)
-            }
-            bar.layer?.backgroundColor = c.cgColor
-        } else if let i = existing {
+        let colour = DatabaseColours.colour(for: session.url)
+        let id = NSUserInterfaceItemIdentifier("colour")
+        if let i = w.titlebarAccessoryViewControllers.firstIndex(where: { $0.identifier == id }) {
             w.removeTitlebarAccessoryViewController(at: i)
         }
-        listTint(c)
+        if let c = colour.nsColor {
+            let initial = String(session.displayName.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased()
+            let host = NSHostingView(rootView:
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color(nsColor: c).gradient)
+                    .frame(width: 24, height: 24)
+                    .overlay(Text(initial).font(.system(size: 13, weight: .bold)).foregroundStyle(.white))
+                    .padding(.leading, 6).padding(.trailing, 2)
+                    .frame(height: 28)
+                    .help(session.displayName))
+            host.frame = NSRect(x: 0, y: 0, width: 32, height: 28)
+            let acc = NSTitlebarAccessoryViewController()
+            acc.identifier = id
+            acc.view = host
+            acc.layoutAttribute = .leading
+            w.addTitlebarAccessoryViewController(acc)
+        }
+        listTint(colour.nsColor)
     }
 }
