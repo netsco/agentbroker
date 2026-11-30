@@ -95,12 +95,6 @@ struct DatabaseColourPicker: View {
 }
 
 extension MainWindowController {
-    /// File › Database Colour.
-    @objc func setDatabaseColour(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let c = DatabaseColour(rawValue: raw), let url = session.url else { return }
-        DatabaseColours.set(c, for: url)
-    }
-
     /// A coloured dot after the window buttons, when the database has a colour.
     func updateColourAccessory() {
         guard let w = window else { return }

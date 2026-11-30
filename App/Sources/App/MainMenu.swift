@@ -92,15 +92,6 @@ enum MainMenu {
         m.addItem(item("Change to Read-Only mode", #selector(MainWindowController.changeMode(_:))))
         m.addItem(item("Properties", #selector(MainWindowController.showProperties(_:)), "i"))
         m.addItem(item("Set Database ID…", #selector(MainWindowController.setDatabaseID(_:))))
-        let colours = NSMenu(title: L("Database Colour"))
-        for c in DatabaseColour.allCases {
-            let i = NSMenuItem(title: c.title, action: #selector(MainWindowController.setDatabaseColour(_:)), keyEquivalent: "")
-            i.representedObject = c.rawValue; i.image = c.dot(size: 12)
-            colours.addItem(i)
-        }
-        let colourItem = NSMenuItem(title: L("Database Colour"), action: nil, keyEquivalent: "")
-        colourItem.submenu = colours
-        m.addItem(colourItem)
         return m
     }
 
