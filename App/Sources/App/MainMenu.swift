@@ -39,6 +39,7 @@ enum MainMenu {
     static func appMenu() -> NSMenu {
         let m = NSMenu(title: "AgentBroker")
         m.addItem(item("About AgentBroker", #selector(AppController.showAbout(_:)), target: app))
+        m.addItem(item("Check for Updates…", #selector(AppController.checkForUpdates(_:)), target: app))
         m.addItem(.separator())
         m.addItem(item("Options…", #selector(AppController.showOptionsNoDB(_:)), ",", target: app))
         m.addItem(.separator())

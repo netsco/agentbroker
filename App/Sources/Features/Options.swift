@@ -181,7 +181,7 @@ final class OptionsModel: ObservableObject {
         // Shortcuts
         "HotKeyEnabled",
         // System
-        "UseSystemTray", "HideSystemTray", "MRUOnFileMenu", "DefaultOpenRO",
+        "UseSystemTray", "HideSystemTray", "MRUOnFileMenu", "DefaultOpenRO", "StartHidden", "ReopenAllDatabases", "CheckForUpdates", "AutoInstallUpdates",
     ]
     static let intKeys = [
         "BackupSuffix", "BackupMaxIncremented",

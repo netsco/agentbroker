@@ -444,6 +444,12 @@ The full list, with status, is in [docs/PARITY.md](docs/PARITY.md).
 
 ---
 
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). To report a security issue privately, see [SECURITY.md](SECURITY.md).
+
+---
+
 ## Licence and credits
 
 This project is a derivative of **Password Safe**, © 2003–2026 Rony Shapiro and contributors (https://pwsafe.org, https://github.com/pwsafe/pwsafe). It is distributed under the **Artistic License 2.0**; see [LICENSE](LICENSE).

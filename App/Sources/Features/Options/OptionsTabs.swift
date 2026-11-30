@@ -526,6 +526,8 @@ struct SystemTab: View {
                     Toggle(L("Hide menu bar icon (Hot Key MUST be active)"), isOn: m.bool("HideSystemTray"))
                         .disabled(m.bools["UseSystemTray"] != true)
                     Toggle(L("Start AgentBroker at Login"), isOn: $m.startAtLogin)
+                    Toggle(L("Start hidden in the menu bar (open databases from its menu)"), isOn: m.bool("StartHidden"))
+                        .disabled(m.bools["UseSystemTray"] != true)
                 }
                 .padding(6).frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -538,6 +540,17 @@ struct SystemTab: View {
                     }
                     Toggle(L("Recent Databases on File Menu rather than as a sub-menu."), isOn: m.bool("MRUOnFileMenu"))
                         .disabled(m.ints["maxmruitems"] == 0)
+                }
+                .padding(6).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Toggle(L("Reopen all databases that were open when AgentBroker quit"), isOn: m.bool("ReopenAllDatabases"))
+            GroupBox(L("Updates")) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(L("Check for new versions (once a day, from GitHub)"), isOn: m.bool("CheckForUpdates"))
+                    Toggle(L("Download and install updates automatically"), isOn: m.bool("AutoInstallUpdates"))
+                        .disabled(m.bools["CheckForUpdates"] != true)
+                    Text(L("Updates are only installed if they are signed by the same developer and notarised by Apple. You can also choose AgentBroker › Check for Updates… at any time."))
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(6).frame(maxWidth: .infinity, alignment: .leading)
             }

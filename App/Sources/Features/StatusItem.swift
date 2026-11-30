@@ -114,6 +114,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         return img
     }
 
+    @objc func openDatabase(_ sender: NSMenuItem) {
+        guard let u = sender.representedObject as? URL else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        AppController.shared.open(url: u, readOnly: AppController.lastSession.first { $0.url == u }?.readOnly)
+    }
+
     @objc func setDatabaseID(_ sender: NSMenuItem) {
         guard let wc = sender.representedObject as? MainWindowController else { return }
         DatabaseIDPrompt.run(for: wc.session)
@@ -124,6 +130,19 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        // Databases from the last session that aren't open yet (e.g. after starting hidden):
+        // one click to unlock each.
+        let openPaths = Set(windows.compactMap { $0.session.url?.standardizedFileURL.path })
+        let waiting = AppController.lastSession.filter { !openPaths.contains($0.url.standardizedFileURL.path) }
+        for d in waiting {
+            let it = NSMenuItem(title: String(format: L("Unlock %@"), d.url.deletingPathExtension().lastPathComponent),
+                                action: #selector(openDatabase(_:)), keyEquivalent: "")
+            it.target = self; it.representedObject = d.url
+            it.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)
+            RecentMenuDelegate.showFolder(of: d.url, on: it)
+            menu.addItem(it)
+        }
+        if !waiting.isEmpty { menu.addItem(.separator()) }
         for wc in windows {
             let s = wc.session
             let header = NSMenuItem(title: (s.databaseID > 0 ? "[\(s.databaseID)] " : "") + s.displayName + (s.isReadOnly ? " [" + L("Read-only") + "]" : ""), action: #selector(showWindow(_:)), keyEquivalent: "")
@@ -145,6 +164,17 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let qf = add(menu, L("Quick Find…"), #selector(quickFind))
         if GlobalHotKey.quickFindEnabled { qf.toolTip = GlobalHotKey.display(GlobalHotKey.quickFindKey) }
         add(menu, L("Open…"), #selector(openOther))
+        let recent = RecentDatabases.shared.urls.filter { !openPaths.contains($0.standardizedFileURL.path) }
+        if !recent.isEmpty {
+            let r = NSMenuItem(title: L("Open Recent"), action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            for u in recent {
+                let it = add(sub, u.deletingPathExtension().lastPathComponent, #selector(openDatabase(_:)), u)
+                RecentMenuDelegate.showFolder(of: u, on: it)
+            }
+            r.submenu = sub
+            menu.addItem(r)
+        }
         menu.addItem(.separator())
         add(menu, L("Clear Clipboard"), #selector(clearClipboard))
         add(menu, L("Options…"), #selector(showOptions))

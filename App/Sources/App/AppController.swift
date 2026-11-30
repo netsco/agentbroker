@@ -48,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AgentBridge.shared.stop()
         MintedTokens.shared.revokeAllBlocking()
         if AppPrefs.shared.bool("ClearClipboardOnExit") { Clipboard.shared.clearIfOurs() }
+        AppController.rememberSession(AppController.shared.windows)
         for wc in AppController.shared.windows { TreeDisplayStatus.store(from: wc); wc.session.close() }
     }
 
@@ -80,9 +81,30 @@ final class AppController: NSObject {
         AgentBridge.shared.startIfEnabled()
         StatusItemController.shared.update()
         ClaudeSkillInstaller.offerUpdatesWhenIdle()
+        Updater.startIfEnabled()
         if let db = LaunchOptions.databaseArgument { open(url: db); return }
         if LaunchOptions.startClosed { return }
+        // Hidden in the menu bar: nothing until a database is opened from its menu.
+        if AppPrefs.shared.bool("StartHidden") && AppPrefs.shared.bool("UseSystemTray") { return }
+        if AppPrefs.shared.bool("ReopenAllDatabases"), !Self.lastSession.isEmpty {
+            // One unlock dialog after another (each waits for the one before to close).
+            for d in Self.lastSession { open(url: d.url, readOnly: d.readOnly) }
+            return
+        }
         showStartWindowOrFront()
+    }
+
+    /// The databases open when the app last quit (in window order).
+    static var lastSession: [(url: URL, readOnly: Bool)] {
+        (UserDefaults.standard.stringArray(forKey: "LastSessionDatabases") ?? []).compactMap { s in
+            let ro = s.hasPrefix("ro:")
+            let u = URL(fileURLWithPath: ro ? String(s.dropFirst(3)) : s)
+            return FileManager.default.fileExists(atPath: u.path) ? (u, ro) : nil
+        }
+    }
+    static func rememberSession(_ windows: [MainWindowController]) {
+        let list = windows.compactMap { wc in wc.session.url.map { (wc.session.isReadOnly ? "ro:" : "") + $0.path } }
+        UserDefaults.standard.set(list, forKey: "LastSessionDatabases")
     }
 
     func showStartWindowOrFront() {
