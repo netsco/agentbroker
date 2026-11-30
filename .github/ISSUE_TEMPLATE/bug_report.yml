@@ -1,0 +1,63 @@
+name: Bug report
+description: Something isn't working as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. **Never include real passwords, database files or tokens**; use a test database.
+        Security issues: please report them privately instead (see SECURITY.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what happened, and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a database…
+        2. Choose…
+        3. …
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Main window / editing entries
+        - Opening, saving or file compatibility (.psafe3)
+        - Safari / app AutoFill
+        - Browser extension (Chrome, Edge, Brave, Firefox)
+        - AI agents (agentbroker-cli, MCP, skill)
+        - Token sources (Cloudflare, Linode, GitHub App, OAuth 2)
+        - Access log
+        - Quick Find / menu bar
+        - Updates
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: AgentBroker version
+      description: AgentBroker › About AgentBroker
+      placeholder: "1.1"
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      placeholder: "15.4"
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Screenshots (with secrets hidden), the browser and its version, or relevant Access Log lines.
