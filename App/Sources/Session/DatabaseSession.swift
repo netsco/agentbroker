@@ -9,6 +9,8 @@ import AgentBrokerCore
 /// database's SaveImmediately preference is on (upstream default).
 @MainActor
 final class DatabaseSession: ObservableObject {
+    /// Stable identity for lists (names aren't unique: two databases can both be "pwsafe").
+    var identity: ObjectIdentifier { ObjectIdentifier(self) }
     @Published private(set) var db: PasswordDatabase
     @Published private(set) var isDirty = false
     @Published private(set) var isLocked = false

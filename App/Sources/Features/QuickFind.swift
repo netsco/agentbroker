@@ -260,7 +260,7 @@ struct QuickFindView: View {
     private var databaseChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ForEach(model.unlocked, id: \.displayName) { s in
+                ForEach(model.unlocked, id: \.identity) { s in
                     let on = model.includes(s)
                     Button { model.toggle(s) } label: {
                         Label(QuickFind.label(for: s.url, name: s.displayName, alwaysFolder: true), systemImage: on ? "checkmark.circle.fill" : "circle")
@@ -300,7 +300,7 @@ struct QuickFindView: View {
             VStack(spacing: 10) {
                 Image(systemName: "lock").font(.system(size: 28)).foregroundStyle(.tertiary)
                 Text(model.sessions.isEmpty ? L("No database is open.") : L("Your databases are locked.")).font(.headline)
-                ForEach(model.sessions.filter(\.isLocked), id: \.displayName) { s in
+                ForEach(model.sessions.filter(\.isLocked), id: \.identity) { s in
                     Button(String(format: L("Unlock %@"), s.displayName)) { model.unlock(s) }
                 }
                 closedButtons
