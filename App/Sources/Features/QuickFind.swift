@@ -17,11 +17,14 @@ enum QuickFind {
 
     /// A database's name, with its folder when another known database has the same name
     /// ("pwsafe · dencare").
-    static func label(for url: URL?, name: String) -> String {
+    static func label(for url: URL?, name: String, alwaysFolder: Bool = false) -> String {
         guard let url else { return name }
+        let me = url.standardizedFileURL.path
         let known = AppController.shared.windows.compactMap(\.session.url) + AppController.knownClosed.map(\.url)
-        let same = known.filter { $0.deletingPathExtension().lastPathComponent == url.deletingPathExtension().lastPathComponent && $0 != url }
-        return same.isEmpty ? name : name + " · " + url.deletingLastPathComponent().lastPathComponent
+        let clash = known.contains { $0.standardizedFileURL.path != me
+            && ($0.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(url.deletingPathExtension().lastPathComponent) == .orderedSame
+                || AppController.shared.windows.contains { w in w.session.url?.standardizedFileURL.path == $0.standardizedFileURL.path && w.session.displayName == name }) }
+        return clash || alwaysFolder ? name + " · " + url.deletingLastPathComponent().lastPathComponent : name
     }
 
     static func show() {
@@ -257,7 +260,7 @@ struct QuickFindView: View {
                 ForEach(model.unlocked, id: \.displayName) { s in
                     let on = model.includes(s)
                     Button { model.toggle(s) } label: {
-                        Label(QuickFind.label(for: s.url, name: s.displayName), systemImage: on ? "checkmark.circle.fill" : "circle")
+                        Label(QuickFind.label(for: s.url, name: s.displayName, alwaysFolder: true), systemImage: on ? "checkmark.circle.fill" : "circle")
                             .font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 3)
                             .background(Capsule().fill(on ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.10)))
                             .foregroundStyle(on ? Color.accentColor : Color.secondary)
@@ -266,7 +269,7 @@ struct QuickFindView: View {
                 }
                 ForEach(AppController.knownClosed, id: \.url) { d in
                     Button { model.openOnDemand([d]) } label: {
-                        Label(QuickFind.label(for: d.url, name: d.url.deletingPathExtension().lastPathComponent), systemImage: "lock.fill")
+                        Label(QuickFind.label(for: d.url, name: d.url.deletingPathExtension().lastPathComponent, alwaysFolder: true), systemImage: "lock.fill")
                             .font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 3)
                             .background(Capsule().strokeBorder(Color.secondary.opacity(0.35)))
                             .foregroundStyle(.secondary)
