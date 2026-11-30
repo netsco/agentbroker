@@ -20,7 +20,9 @@ final class AgentBridge {
     var promptBusy = false
     var promptRetryScheduled = false
     /// Entries whose login was just filled after approval (for the follow-on one-time code).
-    var recentFills: [UUID: Date] = [:]
+    /// A login just filled after approval: its one-time code may follow, only for the same
+    /// source (Safari AutoFill or the same browser), site and database unlock, within 2 minutes.
+    var recentFills: [UUID: (time: Date, source: String, hosts: [String], generation: Int)] = [:]
 
     var isEnabled: Bool { AppPrefs.shared.boolDefault("AgentAccessEnabled", false) }
 
@@ -520,7 +522,11 @@ extension AgentBridge {
         guard !closed.isEmpty else { then(); return }
         switch req.op {
         case .secrets:
-            guard isEnabled, case .error = target(for: req) else { then(); return }
+            // Only a request that could actually be served may open a database: our own
+            // agent helper, with something requested, not claiming AutoFill.
+            guard isEnabled, peer.isBundledAgentHelper, req.mode != .autofill,
+                  !(req.refs ?? [:]).isEmpty || !(req.tokens ?? [:]).isEmpty,
+                  case .error = target(for: req) else { then(); return }
             let pick: [(url: URL, readOnly: Bool)]
             if let want = req.database?.lowercased(), !want.isEmpty {
                 pick = closed.filter { [$0.url.lastPathComponent.lowercased(), $0.url.deletingPathExtension().lastPathComponent.lowercased(),
@@ -533,7 +539,7 @@ extension AgentBridge {
             guard !pick.isEmpty else { then(); return }
             AppController.shared.ensureOpen(pick, quietly: true, completion: then)
         case .autofillList, .autofillSearch:
-            guard peer.isOurAutoFillExtension || peer.isBrowserHost else { then(); return }
+            guard (peer.isOurAutoFillExtension && autoFillEnabled) || (peer.isBrowserHost && Self.browserExtensionEnabled) else { then(); return }
             let before = AppController.shared.windows.count
             AppController.shared.ensureOpen(closed, quietly: true) {
                 // Unlocked just now for this fill: its approval needn't ask for Touch ID again.
@@ -742,7 +748,8 @@ extension AgentBridge {
             rec.entries = [title]
             let matchesSite = AutoFillShared.matches(s.db, serviceHosts: hosts).contains(where: { $0.uuid == e.uuid })
             if !matchesSite { rec.detail = "entry doesn't match the requesting site" }
-            if let t = recentFills[e.uuid], Date().timeIntervalSince(t) < 120, matchesSite, peer.isOurAutoFillExtension || peer.isBrowserHost {
+            if let f = recentFills[e.uuid], Date().timeIntervalSince(f.time) < 120, matchesSite,
+               f.source == AgentAuthorization.source(of: peer), f.hosts == hosts, f.generation == s.lockGeneration {
                 rec.method = "after approved login fill"
             } else {
                 let generation = s.lockGeneration
@@ -791,7 +798,9 @@ extension AgentBridge {
             }
             let r = resolved(s, e)
             s.noteAccess(e.uuid)
-            if matchesSite { recentFills[e.uuid] = Date() }   // its one-time code may follow without a second prompt
+            if matchesSite, let src = AgentAuthorization.source(of: peer) {   // its one-time code may follow without a second prompt
+                recentFills[e.uuid] = (Date(), src, hosts, s.lockGeneration)
+            }
             rec.decision = "approved"; rec.method = decision.method; rec.entries = [title]
             AgentAudit.shared.record(rec)
             return .init(status: .ok, values: ["username": r.username, "password": s.db.resolvedPassword(e)])

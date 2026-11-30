@@ -182,7 +182,9 @@ final class QuickFindModel: ObservableObject {
     /// brings Quick Find back to search them.
     func openOnDemand(_ list: [(url: URL, readOnly: Bool)]) {
         QuickFind.close(restoreFocus: false)
-        AppController.shared.ensureOpen(list, quietly: true) { QuickFind.show() }
+        // After the click that started this has finished (a dialog opened inside a SwiftUI
+        // click handler can end up with unresponsive buttons).
+        DispatchQueue.main.async { AppController.shared.ensureOpen(list, quietly: true) { QuickFind.show() } }
     }
 
     func unlock(_ s: DatabaseSession) {

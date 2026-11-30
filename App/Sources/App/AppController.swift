@@ -40,13 +40,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        for wc in AppController.shared.windows where !wc.confirmClose() { return .terminateCancel }
+        for wc in AppController.shared.windows where !wc.confirmClose() {
+            Updater.pending = nil   // quitting was cancelled: don't install on some later quit
+            return .terminateCancel
+        }
         return .terminateNow
     }
 
     func applicationWillTerminate(_ n: Notification) {
         AgentBridge.shared.stop()
         MintedTokens.shared.revokeAllBlocking()
+        Updater.installPendingOnQuit()
         if AppPrefs.shared.bool("ClearClipboardOnExit") { Clipboard.shared.clearIfOurs() }
         AppController.rememberSession(AppController.shared.windows)
         for wc in AppController.shared.windows { TreeDisplayStatus.store(from: wc); wc.session.close() }
@@ -109,7 +113,10 @@ final class AppController: NSObject {
 
     static func rememberSession(_ windows: [MainWindowController]) {
         shared.isTerminating = true
-        let list = windows.compactMap { wc in wc.session.url.map { (wc.session.isReadOnly ? "ro:" : "") + $0.path } }
+        var list = windows.compactMap { wc in wc.session.url.map { (wc.session.isReadOnly ? "ro:" : "") + $0.path } }
+        // Still waiting to be opened on demand (e.g. after starting hidden): keep them. Only
+        // closing a database yourself drops it.
+        list += knownClosed.map { ($0.readOnly ? "ro:" : "") + $0.url.path }
         UserDefaults.standard.set(list, forKey: "LastSessionDatabases")
     }
 
@@ -134,7 +141,8 @@ final class AppController: NSObject {
     }
 
     /// Set while databases are opened for the browser, an agent or Quick Find.
-    var openQuietly = false
+    var quietDepth = 0
+    var openQuietly: Bool { quietDepth > 0 }
 
     /// Databases with an unlock dialog showing or about to show.
     private var opening: Set<String> = []
@@ -164,7 +172,17 @@ final class AppController: NSObject {
             guard let self else { return }
             self.opening.remove(key)
             switch result {
-            case .ok(let pass, let readOnly): self.finishOpen(url: url, passphrase: pass, readOnly: readOnly)
+            case .ok(let pass, let readOnly):
+                var retried = false
+                var retry: (@MainActor () -> Void)? = nil
+                if let then {
+                    retry = {
+                        retried = true
+                        self.presentOpen(url: url, readOnly: readOnly, then: then)
+                    }
+                }
+                self.finishOpen(url: url, passphrase: pass, readOnly: readOnly, retry: retry)
+                if retried { return }
             case .newDatabase: self.newDocument(nil)
             case .openOther: self.openDocument(nil)
             default: if self.windows.isEmpty && then == nil { StartPanel.show() }
@@ -184,14 +202,19 @@ final class AppController: NSObject {
     /// for each of the rest in turn. `completion` runs once all have been tried.
     func ensureOpen(_ list: [(url: URL, readOnly: Bool)], quietly: Bool = false, completion: @escaping @MainActor () -> Void = {}) {
         let openPaths = Set(windows.compactMap { $0.session.url?.standardizedFileURL.path })
-        let todo = list.filter { !openPaths.contains($0.url.standardizedFileURL.path) }
+        // Each database is opened by one operation at a time: reserve it now, before any
+        // (asynchronous) authentication, so a parallel request can't open it twice.
+        let todo = list.filter { d in
+            let k = d.url.standardizedFileURL.path
+            return !openPaths.contains(k) && opening.insert(k).inserted
+        }
         guard !todo.isEmpty else { completion(); return }
         // Quietly: database windows stay hidden and the app you were in gets focus back.
         let previous = NSWorkspace.shared.frontmostApplication
-        if quietly { openQuietly = true }
+        if quietly { quietDepth += 1 }
         let completion: @MainActor () -> Void = { [weak self] in
             if quietly {
-                self?.openQuietly = false
+                self?.quietDepth -= 1
                 if let previous, previous != NSRunningApplication.current, !previous.isTerminated {
                     NSApp.yieldActivation(to: previous); previous.activate()
                 }
@@ -199,22 +222,31 @@ final class AppController: NSObject {
             completion()
         }
         if !quietly { NSApp.activate(ignoringOtherApps: true) }
-        let saved = todo.filter { SavedUnlock.isSaved($0.url) }
+        func release(_ d: (url: URL, readOnly: Bool)) { opening.remove(d.url.standardizedFileURL.path) }
+        // Databases without a remembered password (or whose saved one didn't work): the unlock
+        // dialog, one after another. A wrong password retries within this same operation.
         func dialogs(_ rest: ArraySlice<(url: URL, readOnly: Bool)>) {
             guard let d = rest.first else { completion(); return }
-            guard opening.insert(d.url.standardizedFileURL.path).inserted else { dialogs(rest.dropFirst()); return }
-            presentOpen(url: d.url, readOnly: d.readOnly) { dialogs(rest.dropFirst()) }
+            presentOpen(url: d.url, readOnly: d.readOnly) { release(d); dialogs(rest.dropFirst()) }
         }
+        let saved = todo.filter { SavedUnlock.isSaved($0.url) }
         guard !saved.isEmpty else { dialogs(todo[...]); return }
         SavedUnlock.loadAll(saved.map(\.url)) { [weak self] found in
             guard let self else { return }
-            for d in todo { if let p = found[d.url] { self.finishOpen(url: d.url, passphrase: p, readOnly: d.readOnly) } }
-            let open = Set(self.windows.compactMap { $0.session.url?.standardizedFileURL.path })
-            dialogs(todo.filter { !open.contains($0.url.standardizedFileURL.path) }[...])
+            var needDialog: [(url: URL, readOnly: Bool)] = []
+            for d in todo {
+                guard let p = found[d.url] else { needDialog.append(d); continue }
+                var failed = false
+                self.finishOpen(url: d.url, passphrase: p, readOnly: d.readOnly, retry: { failed = true })
+                if failed { needDialog.append(d) } else { release(d) }
+            }
+            dialogs(needDialog[...])
         }
     }
 
-    private func finishOpen(url: URL, passphrase: String, readOnly: Bool, ignoreLock: Bool = false) {
+    /// `retry`: what to do after a wrong password (default: show the unlock dialog again).
+    private func finishOpen(url: URL, passphrase: String, readOnly: Bool, ignoreLock: Bool = false,
+                            retry: (@MainActor () -> Void)? = nil) {
         // V4 (experimental) databases are always opened read-only; they can be converted to V3.
         let readOnly = readOnly || (try? Data(contentsOf: url)).flatMap(DatabaseCodec.detect) == .v4
         do {
@@ -240,7 +272,7 @@ final class AppController: NSObject {
             let usedSaved = SavedUnlock.failed(url)
             Alerts.error(L("Incorrect master password"),
                          info: usedSaved ? L("The password saved in the keychain didn't open this file. Type the master password; with “Remember in Keychain” ticked, the saved one is replaced.") : "")
-            open(url: url, readOnly: readOnly)
+            if let retry { retry() } else { open(url: url, readOnly: readOnly) }
         } catch PWSError.integrityCheckFailed {
             let a = NSAlert()
             a.messageText = L("The database failed its integrity check.")

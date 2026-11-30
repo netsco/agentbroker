@@ -15,6 +15,11 @@ enum AgentAuthorization {
     /// password or master password): the next fill approval from that same source, within a
     /// minute, needs only the Allow click. Used once.
     static var justUnlocked: (source: String, until: Date)?
+    /// Only Safari/app AutoFill qualifies for skipping the second factor: its extension is
+    /// started by macOS and checked by signature. A browser's native-messaging channel can be
+    /// redirected by another local program, so browser fills always ask again.
+    static func mayReuseUnlock(_ peer: PeerInfo) -> Bool { peer.isOurAutoFillExtension }
+
     static func source(of peer: PeerInfo) -> String? {
         if peer.isBrowserHost { return "browser:" + (peer.browserName ?? "") }
         if peer.isOurAutoFillExtension { return "autofill" }
@@ -73,7 +78,7 @@ enum AgentAuthorization {
         case .autofill: reason = String(format: L("fill your login for %@"), items.first?.name ?? "")
         case .inject: reason = L("let an AI agent use secrets from AgentBroker")
         }
-        if mode == .autofill, let j = justUnlocked, Date() < j.until, j.source == source(of: peer) {
+        if mode == .autofill, mayReuseUnlock(peer), let j = justUnlocked, Date() < j.until, j.source == source(of: peer) {
             justUnlocked = nil
             return Decision(method: "unlocked for this fill", grantMinutes: nil)
         }
