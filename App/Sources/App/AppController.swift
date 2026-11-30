@@ -86,6 +86,12 @@ final class AppController: NSObject {
         StatusItemController.shared.update()
         ClaudeSkillInstaller.offerUpdatesWhenIdle()
         Updater.startIfEnabled()
+        NotificationCenter.default.addObserver(forName: DatabaseColours.changed, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                for wc in AppController.shared.windows { wc.updateColourAccessory() }
+                StatusItemController.shared.update()
+            }
+        }
         if let db = LaunchOptions.databaseArgument { open(url: db); return }
         if LaunchOptions.startClosed { return }
         // Hidden in the menu bar: nothing until a database is opened from its menu.

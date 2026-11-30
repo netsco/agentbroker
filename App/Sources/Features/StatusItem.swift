@@ -143,8 +143,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             let it = NSMenuItem(title: String(format: L("Unlock %@"), d.url.deletingPathExtension().lastPathComponent),
                                 action: #selector(openDatabase(_:)), keyEquivalent: "")
             it.target = self; it.representedObject = d.url
-            it.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)
-            RecentMenuDelegate.showFolder(of: d.url, on: it)
+            it.image = DatabaseColours.colour(for: d.url).dot(size: 12) ?? NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)
             menu.addItem(it)
         }
         if waiting.count > 1 {
@@ -157,10 +156,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         for wc in windows {
             let s = wc.session
             let header = NSMenuItem(title: (s.databaseID > 0 ? "[\(s.databaseID)] " : "") + s.displayName + (s.isReadOnly ? " [" + L("Read-only") + "]" : ""), action: #selector(showWindow(_:)), keyEquivalent: "")
-            // The folder it's in, underneath: same-named databases are told apart by folder.
-            if let u = s.url { RecentMenuDelegate.showFolder(of: u, on: header); header.toolTip = u.path }
+            header.toolTip = s.url?.path
             header.target = self; header.representedObject = wc
-            header.image = NSImage(systemSymbolName: s.isLocked ? "lock.fill" : "lock.open", accessibilityDescription: nil)
+            header.image = DatabaseColours.colour(for: s.url).dot(size: 12)
+                ?? NSImage(systemSymbolName: s.isLocked ? "lock.fill" : "lock.open", accessibilityDescription: nil)
             menu.addItem(header)
             let lock = NSMenuItem(title: s.isLocked ? L("Unlock") : L("Lock"), action: #selector(toggleLock(_:)), keyEquivalent: "")
             lock.target = self; lock.representedObject = wc
@@ -181,7 +180,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             let sub = NSMenu()
             for u in recent {
                 let it = add(sub, u.deletingPathExtension().lastPathComponent, #selector(openDatabase(_:)), u)
-                RecentMenuDelegate.showFolder(of: u, on: it)
             }
             r.submenu = sub
             menu.addItem(r)

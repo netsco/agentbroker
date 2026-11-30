@@ -106,6 +106,10 @@ struct PropertiesView: View {
                 row(L("Database Unique ID:"), info.uuid)
                 row(L("Unknown fields:"), info.unknownFields)
                 GridRow {
+                    Text(L("Colour:")).foregroundStyle(.secondary)
+                    DatabaseColourPicker(url: URL(fileURLWithPath: info.file))
+                }
+                GridRow {
                     Text(L("Name:")).foregroundStyle(.secondary)
                     TextField("", text: $name).disabled(!editable).frame(width: 300)
                 }

@@ -50,7 +50,8 @@ enum AgentAuthorization {
         let view = AgentRequestView(request: request, mode: mode, peer: peer,
                                     items: items.map { ($0.name, $0.field, $0.entry.group.isEmpty ? $0.entry.title : $0.entry.group + " › " + $0.entry.title) },
                                     grantsAllowed: AgentGrants.shared.allowed && mode == .inject && !items.contains { $0.field.hasPrefix(AgentBridge.tokenItemPrefix) },
-                                    database: session.displayName + (session.url.map { " (\($0.lastPathComponent))" } ?? "")) { approved, grant in
+                                    database: session.displayName + (session.url.map { " (\($0.lastPathComponent))" } ?? ""),
+                                    databaseColour: DatabaseColours.colour(for: session.url).color) { approved, grant in
             result = (approved, grant); NSApp.stopModal()
         }
         host.setView(view)
@@ -124,6 +125,7 @@ struct AgentRequestView: View {
     let items: [(name: String, field: String, entry: String)]
     let grantsAllowed: Bool
     var database: String = ""
+    var databaseColour: Color? = nil
     let done: (Bool, Int?) -> Void
     @State private var grant = false
 
@@ -146,7 +148,13 @@ struct AgentRequestView: View {
             }
             GroupBox {
                 VStack(alignment: .leading, spacing: 6) {
-                    row(L("Database"), database)
+                    if let c = databaseColour {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(L("Database")).font(.caption).foregroundStyle(.secondary).frame(width: 150, alignment: .trailing)
+                            Circle().fill(c).frame(width: 9, height: 9)
+                            Text(database).font(.callout)
+                        }
+                    } else { row(L("Database"), database) }
                     row(L("Requested by"), peer.summary)
                     row(L("Process"), "\(peer.executable) (pid \(peer.pid))")
                     if let r = request.reason, !r.isEmpty { row(L("Reason given"), "“\(r)”") }

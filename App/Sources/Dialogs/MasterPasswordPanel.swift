@@ -62,14 +62,14 @@ final class HostedSheet: NSWindowController {
 }
 
 struct MasterPasswordView: View {
-    /// The database's name, and the folder it's in (full path, ~ for home) underneath.
+    /// The database's name, with its colour (full path on hover).
     @ViewBuilder func fileLabel(_ name: String, _ url: URL?) -> some View {
-        Text(name).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-        if let url {
-            Text((url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath)
-                .font(.caption).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.head)
-                .help(url.path).textSelection(.enabled)
+        HStack(spacing: 6) {
+            if let c = DatabaseColours.colour(for: url).color { Circle().fill(c).frame(width: 10, height: 10) }
+            Text(name).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
         }
+        .help(url?.path ?? "")
+
     }
 
     let mode: MasterPasswordPanel.Mode

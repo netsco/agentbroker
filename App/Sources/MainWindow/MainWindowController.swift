@@ -231,13 +231,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     func reload() {
         window?.title = session.displayName
-        // The folder the database is in: same-named databases are told apart by it.
-        let folder = session.url.map { ($0.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath }
-        window?.subtitle = session.isLocked ? [folder, L("Locked")].compactMap { $0 }.joined(separator: " — ")
-            : [folder, session.isReadOnly ? L("Read-only") : nil,
+        window?.subtitle = session.isLocked ? L("Locked")
+            : [session.isReadOnly ? L("Read-only") : nil,
                String(format: L("%d entries"), session.db.entries.count),
                session.isDirty ? L("Edited") : nil].compactMap { $0 }.joined(separator: " — ")
         window?.representedURL = session.url
+        updateColourAccessory()
         window?.isDocumentEdited = session.isDirty
         if session.isLocked { showLocked(); updateStatus(); return }
         hideLocked()

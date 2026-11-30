@@ -15,20 +15,8 @@ enum QuickFind {
         show()
     }
 
-    /// A database's name, with its folder when another known database has the same name
-    /// ("pwsafe · dencare").
-    static func label(for url: URL?, name: String, alwaysFolder: Bool = false) -> String {
-        guard let url else { return name }
-        let me = url.standardizedFileURL.path
-        let known = AppController.shared.windows.compactMap(\.session.url) + AppController.knownClosed.map(\.url)
-        let clash = known.contains { other in
-            let path = other.standardizedFileURL.path
-            guard path != me else { return false }
-            if other.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(url.deletingPathExtension().lastPathComponent) == .orderedSame { return true }
-            return AppController.shared.windows.contains { w in w.session.url?.standardizedFileURL.path == path && w.session.displayName == name }
-        }
-        return clash || alwaysFolder ? name + " · " + url.deletingLastPathComponent().lastPathComponent : name
-    }
+    /// A database's name (colours tell same-named databases apart).
+    static func label(for url: URL?, name: String, alwaysFolder: Bool = false) -> String { name }
 
     static func show() {
         previous = NSWorkspace.shared.frontmostApplication
@@ -264,11 +252,12 @@ struct QuickFindView: View {
             HStack(spacing: 6) {
                 ForEach(model.unlocked, id: \.identity) { s in
                     let on = model.includes(s)
+                    let tint = DatabaseColours.colour(for: s.url).color ?? Color.accentColor
                     Button { model.toggle(s) } label: {
                         Label(QuickFind.label(for: s.url, name: s.displayName, alwaysFolder: true), systemImage: on ? "checkmark.circle.fill" : "circle")
                             .font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(Capsule().fill(on ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.10)))
-                            .foregroundStyle(on ? Color.accentColor : Color.secondary)
+                            .background(Capsule().fill(on ? tint.opacity(0.18) : Color.secondary.opacity(0.10)))
+                            .foregroundStyle(on ? tint : Color.secondary)
                     }
                     .buttonStyle(.plain).help(s.url?.path ?? s.displayName)
                 }
@@ -345,8 +334,10 @@ struct QuickFindView: View {
 
     private func row(_ h: QuickFindModel.Hit, selected: Bool) -> some View {
         HStack(spacing: 10) {
+            // The database's colour, if it has one: a quick hint which database a result is from.
             Image(systemName: "key.fill").font(.system(size: 12)).foregroundStyle(.white)
-                .frame(width: 28, height: 28).background(Circle().fill(Color.accentColor.gradient))
+                .frame(width: 28, height: 28)
+                .background(Circle().fill((DatabaseColours.colour(for: h.session.url).color ?? Color.accentColor).gradient))
             VStack(alignment: .leading, spacing: 1) {
                 Text(h.entry.group.isEmpty ? h.entry.title : h.entry.group.replacingOccurrences(of: ".", with: " › ") + " › " + h.entry.title)
                     .font(.system(size: 14, weight: .medium)).lineLimit(1)
