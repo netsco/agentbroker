@@ -101,13 +101,23 @@ final class QuickFindModel: ObservableObject {
     var sessions: [DatabaseSession] { AppController.shared.windows.map(\.session) }
     var unlocked: [DatabaseSession] { sessions.filter { !$0.isLocked } }
 
+    /// Databases left out of the search (by path), remembered between searches.
+    @Published var excluded = Set(UserDefaults.standard.stringArray(forKey: "QuickFindExcluded") ?? [])
+    func includes(_ s: DatabaseSession) -> Bool { !excluded.contains(s.url?.path ?? s.displayName) }
+    func toggle(_ s: DatabaseSession) {
+        let k = s.url?.path ?? s.displayName
+        if excluded.contains(k) { excluded.remove(k) } else { excluded.insert(k) }
+        UserDefaults.standard.set(Array(excluded), forKey: "QuickFindExcluded")
+        selection = 0
+    }
+
     func reset() { query = ""; selection = 0; notice = ""; refreshToken += 1 }
 
     var hits: [Hit] {
         _ = refreshToken
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         var out: [Hit] = []
-        for s in unlocked {
+        for s in unlocked where includes(s) {
             let pool: [Entry] = q.isEmpty ? s.db.recentlyUsed.compactMap(s.entry) : s.db.entries
             for e in pool {
                 let r: Entry = { if case .shortcut = e.kind, let b = s.db.base(of: e) { return b }; return e }()
@@ -225,7 +235,7 @@ struct QuickFindView: View {
             }
             .padding(.horizontal, 18).padding(.vertical, 14)
             Divider()
-            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 0) { content }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             Divider()
             HStack(spacing: 14) {
                 hint("↩", L("Password")); hint("⇧↩", L("Username")); hint("⌥↩", L("Code")); hint("⌘O", L("Open URL")); hint("⌘↩", L("Show"))
@@ -238,6 +248,35 @@ struct QuickFindView: View {
         .background(.regularMaterial)
         .onAppear { focused = true }
         .onChange(of: model.refreshToken) { focused = true }
+    }
+
+    /// One chip per database: open ones toggle whether they're searched; closed ones unlock.
+    private var databaseChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(model.unlocked, id: \.displayName) { s in
+                    let on = model.includes(s)
+                    Button { model.toggle(s) } label: {
+                        Label(QuickFind.label(for: s.url, name: s.displayName), systemImage: on ? "checkmark.circle.fill" : "circle")
+                            .font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(Capsule().fill(on ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.10)))
+                            .foregroundStyle(on ? Color.accentColor : Color.secondary)
+                    }
+                    .buttonStyle(.plain).help(s.url?.path ?? s.displayName)
+                }
+                ForEach(AppController.knownClosed, id: \.url) { d in
+                    Button { model.openOnDemand([d]) } label: {
+                        Label(QuickFind.label(for: d.url, name: d.url.deletingPathExtension().lastPathComponent), systemImage: "lock.fill")
+                            .font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(Capsule().strokeBorder(Color.secondary.opacity(0.35)))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain).help(String(format: L("Unlock %@"), d.url.path))
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// Last session's databases that aren't open: unlock on demand, then search them.
@@ -263,18 +302,9 @@ struct QuickFindView: View {
                     Button(L("Open AgentBroker")) { QuickFind.close(restoreFocus: false); NSApp.activate(ignoringOtherApps: true); AppController.shared.showStartWindowOrFront() }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            if !AppController.knownClosed.isEmpty {
-                HStack(spacing: 8) {
-                    Text(L("Not open:")).font(.caption).foregroundStyle(.secondary)
-                    ForEach(AppController.knownClosed, id: \.url) { d in
-                        Button(String(format: L("Unlock %@"), QuickFind.label(for: d.url, name: d.url.deletingPathExtension().lastPathComponent))) { model.openOnDemand([d]) }
-                            .controlSize(.small).help(d.url.path)
-                    }
-                    Spacer()
-                }
-                .padding(.horizontal, 12).padding(.top, 6)
-            }
+            if model.unlocked.count + AppController.knownClosed.count > 1 { databaseChips }
             let hits = model.hits
             if hits.isEmpty {
                 Text(model.query.isEmpty ? L("Type to search your open databases.") : L("No matching entries."))
