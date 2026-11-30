@@ -38,6 +38,11 @@ enum DatabaseColour: String, CaseIterable, Identifiable {
         }
     }
     var color: Color? { nsColor.map(Color.init(nsColor:)) }
+    /// #RRGGBB, for the browser extension and the AutoFill extension.
+    var hex: String? {
+        guard let c = nsColor?.usingColorSpace(.sRGB) else { return nil }
+        return String(format: "#%02X%02X%02X", Int(c.redComponent * 255), Int(c.greenComponent * 255), Int(c.blueComponent * 255))
+    }
 
     /// A filled circle for menus and the title bar.
     func dot(size: CGFloat = 12) -> NSImage? {
@@ -114,22 +119,28 @@ struct DatabaseColourPicker: View {
 }
 
 extension MainWindowController {
-    /// A coloured dot after the window buttons, when the database has a colour.
+    /// The database's colour across the window: a solid bar under the toolbar and a light
+    /// wash behind the entry list (nothing when it has no colour).
     func updateColourAccessory() {
         guard let w = window else { return }
-        let image = DatabaseColours.colour(for: session.url).dot(size: 12)
-        if let acc = w.titlebarAccessoryViewControllers.first(where: { $0.identifier?.rawValue == "colour" }) {
-            if let image { (acc.view as? NSImageView)?.image = image } else if let i = w.titlebarAccessoryViewControllers.firstIndex(of: acc) { w.removeTitlebarAccessoryViewController(at: i) }
-            return
+        let c = DatabaseColours.colour(for: session.url).nsColor
+        let existing = w.titlebarAccessoryViewControllers.firstIndex { $0.identifier?.rawValue == "colour" }
+        if let c {
+            let bar: NSView
+            if let i = existing { bar = w.titlebarAccessoryViewControllers[i].view }
+            else {
+                bar = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 4))
+                bar.wantsLayer = true
+                let acc = NSTitlebarAccessoryViewController()
+                acc.identifier = NSUserInterfaceItemIdentifier("colour")
+                acc.view = bar
+                acc.layoutAttribute = .bottom
+                w.addTitlebarAccessoryViewController(acc)
+            }
+            bar.layer?.backgroundColor = c.cgColor
+        } else if let i = existing {
+            w.removeTitlebarAccessoryViewController(at: i)
         }
-        guard let image else { return }
-        let iv = NSImageView(image: image)
-        iv.frame = NSRect(x: 0, y: 0, width: 22, height: 28)
-        iv.imageAlignment = .alignCenter
-        let acc = NSTitlebarAccessoryViewController()
-        acc.identifier = NSUserInterfaceItemIdentifier("colour")
-        acc.view = iv
-        acc.layoutAttribute = .leading
-        w.addTitlebarAccessoryViewController(acc)
+        listTint(c)
     }
 }

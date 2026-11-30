@@ -692,6 +692,8 @@ extension AgentBridge {
                                               username: r.username,
                                               fields: ["username", "password"] + (TOTPSupport.parameters(for: e, in: s.db) != nil ? ["totp"] : []))
             i.database = Self.key(s)
+            i.databaseName = s.displayName
+            i.databaseColour = DatabaseColours.colour(for: s.url).hex
             return i
         }
 

@@ -93,6 +93,9 @@ public enum AgentProtocol {
         public var id: String?
         /// The database the entry is in.
         public var database: String?
+        /// The database's name and colour (#RRGGBB), for showing which database a login is from.
+        public var databaseName: String?
+        public var databaseColour: String?
         public var name: String
         public var group: String
         public var url: String

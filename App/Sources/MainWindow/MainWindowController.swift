@@ -10,6 +10,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     let session: DatabaseSession
     let outline = NSOutlineView()
     private let scroll = NSScrollView()
+    /// A light wash of the database's colour behind the entry list (DatabaseColours).
+    func listTint(_ c: NSColor?) {
+        if originalListBackground == nil { originalListBackground = outline.backgroundColor }
+        outline.backgroundColor = c.map { originalListBackground!.blended(withFraction: 0.12, of: $0.withAlphaComponent(1)) ?? $0 }
+            ?? originalListBackground!
+    }
+    private var originalListBackground: NSColor?
     let findBar = FindBar()
     let statusBar = StatusBar()
     let split = NSSplitView()

@@ -44,9 +44,17 @@ function render(services, empty) {
     const t = document.createElement("div"); t.className = "name"; t.textContent = s.group ? `${s.group} › ${s.name}` : s.name;
     const sub = document.createElement("div"); sub.className = "sub";
     let host = ""; try { host = s.url ? new URL(/^[a-z]+:/i.test(s.url) ? s.url : "https://" + s.url).hostname : ""; } catch {}
-    sub.textContent = [s.username, host, s.database ? s.database.split("/").pop().replace(/\.psafe3$/i, "") : ""].filter(Boolean).join(" · ");
+    sub.textContent = [s.username, host].filter(Boolean).join(" · ");
     txt.append(t, sub);
-    b.append(keyIcon(), txt);
+    const icon = keyIcon();
+    if (s.databaseColour) icon.style.background = s.databaseColour;
+    b.append(icon, txt);
+    if (new Set(services.map((x) => x.database)).size > 1) {
+      const tag = document.createElement("span"); tag.className = "dbtag";
+      tag.textContent = s.databaseName || (s.database || "").split("/").pop().replace(/\.psafe3$/i, "");
+      if (s.databaseColour) { tag.style.color = s.databaseColour; tag.style.borderColor = s.databaseColour; }
+      b.append(tag);
+    }
     b.addEventListener("click", async () => {
       message("Approve the request in AgentBroker…", "busy");
       const r = await send({ type: "fill", entryID: s.id, database: s.database });

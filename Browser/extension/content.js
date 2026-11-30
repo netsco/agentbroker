@@ -160,6 +160,9 @@
     .key { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
            background: linear-gradient(#e0434f, #b3112b); color: #fff; font-size: 13px; }
     .txt { min-width: 0; }
+    .dbtag { flex: none; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 9px;
+             border: 1px solid rgba(127,127,127,.5); color: inherit; opacity: .9; max-width: 90px;
+             white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .sub { color: #86868b; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .msg { display: flex; align-items: center; gap: 8px; margin: 2px 12px 10px; padding: 8px 10px;
@@ -238,6 +241,13 @@
   }
 
   /** Small white key on the red circle (inline SVG, so no fonts or remote images). */
+  /** A small tag naming the login's database, in its colour. */
+  function dbTag(s) {
+    const t = el("span", "dbtag", s.databaseName || (s.database || "").split("/").pop().replace(/\.psafe3$/i, ""));
+    if (s.databaseColour) { t.style.color = s.databaseColour; t.style.borderColor = s.databaseColour; }
+    return t;
+  }
+
   function keyIcon() {
     const span = el("span", "key");
     const ns = "http://www.w3.org/2000/svg";
@@ -294,14 +304,16 @@
   function renderList(services, note) {
     const list = el("div", "list");
     if (!services.length) list.append(el("div", "empty", codeMode ? "No one-time code saved for this site." : "No saved login for this site."));
+    const manyDatabases = new Set(services.map((s) => s.database)).size > 1;
     for (const s of services) {
       const b = el("button", "row");
       const txt = el("div", "txt");
       txt.append(el("div", "name", s.group ? `${s.group} › ${s.name}` : s.name));
-      const db = s.database ? s.database.split("/").pop().replace(/\.psafe3$/i, "") : "";
-      const sub = [s.username, db].filter(Boolean).join(" · ");
-      if (sub) txt.append(el("div", "sub", sub));
-      b.append(keyIcon(), txt);
+      if (s.username) txt.append(el("div", "sub", s.username));
+      const icon = keyIcon();
+      if (s.databaseColour) icon.style.background = s.databaseColour;
+      b.append(icon, txt);
+      if (manyDatabases) b.append(dbTag(s));
       b.addEventListener("click", (e) => { if (e.isTrusted) pick(s); });
       list.append(b);
     }
