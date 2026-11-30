@@ -15,6 +15,15 @@ enum QuickFind {
         show()
     }
 
+    /// A database's name, with its folder when another known database has the same name
+    /// ("pwsafe · dencare").
+    static func label(for url: URL?, name: String) -> String {
+        guard let url else { return name }
+        let known = AppController.shared.windows.compactMap(\.session.url) + AppController.knownClosed.map(\.url)
+        let same = known.filter { $0.deletingPathExtension().lastPathComponent == url.deletingPathExtension().lastPathComponent && $0 != url }
+        return same.isEmpty ? name : name + " · " + url.deletingLastPathComponent().lastPathComponent
+    }
+
     static func show() {
         previous = NSWorkspace.shared.frontmostApplication
         if previous == NSRunningApplication.current { previous = nil }
@@ -233,7 +242,7 @@ struct QuickFindView: View {
     @ViewBuilder private var closedButtons: some View {
         let closed = AppController.knownClosed
         ForEach(closed, id: \.url) { d in
-            Button(String(format: L("Unlock %@"), d.url.deletingPathExtension().lastPathComponent)) { model.openOnDemand([d]) }
+            Button(String(format: L("Unlock %@"), QuickFind.label(for: d.url, name: d.url.deletingPathExtension().lastPathComponent))) { model.openOnDemand([d]) }
                 .help(d.url.path)
         }
         if closed.count > 1 { Button(L("Unlock All")) { model.openOnDemand(closed) }.keyboardShortcut(.defaultAction) }
@@ -257,7 +266,7 @@ struct QuickFindView: View {
                 HStack(spacing: 8) {
                     Text(L("Not open:")).font(.caption).foregroundStyle(.secondary)
                     ForEach(AppController.knownClosed, id: \.url) { d in
-                        Button(String(format: L("Unlock %@"), d.url.deletingPathExtension().lastPathComponent)) { model.openOnDemand([d]) }
+                        Button(String(format: L("Unlock %@"), QuickFind.label(for: d.url, name: d.url.deletingPathExtension().lastPathComponent))) { model.openOnDemand([d]) }
                             .controlSize(.small).help(d.url.path)
                     }
                     Spacer()
@@ -301,11 +310,18 @@ struct QuickFindView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(h.entry.group.isEmpty ? h.entry.title : h.entry.group.replacingOccurrences(of: ".", with: " › ") + " › " + h.entry.title)
                     .font(.system(size: 14, weight: .medium)).lineLimit(1)
-                Text([h.resolved.username, AutoFillShared.host(h.resolved.url) ?? "",
-                      model.unlocked.count > 1 ? h.session.displayName : ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                Text([h.resolved.username, AutoFillShared.host(h.resolved.url) ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(selected ? .white.opacity(0.85) : .secondary).lineLimit(1)
             }
             Spacer()
+            if model.unlocked.count > 1 {
+                Text(QuickFind.label(for: h.session.url, name: h.session.displayName))
+                    .font(.caption.weight(.medium)).lineLimit(1)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Capsule().fill(selected ? Color.white.opacity(0.22) : Color.secondary.opacity(0.15)))
+                    .foregroundStyle(selected ? Color.white : Color.secondary)
+                    .help(h.session.url?.path ?? h.session.displayName)
+            }
             if h.hasCode { Image(systemName: "timer").foregroundStyle(selected ? .white.opacity(0.85) : .secondary).help(L("Has a one-time code")) }
         }
         .foregroundStyle(selected ? .white : .primary)
