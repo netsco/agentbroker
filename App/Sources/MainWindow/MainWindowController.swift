@@ -230,6 +230,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func reload() {
+        if !session.isLocked, let u = session.url { DatabaseNames.remember(session.displayName, for: u) }
         window?.title = session.displayName
         window?.subtitle = session.isLocked ? L("Locked")
             : [session.isReadOnly ? L("Read-only") : nil,

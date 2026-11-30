@@ -289,7 +289,10 @@ private struct RecentRow: View {
         HStack(spacing: 10) {
             Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 32, height: 32)
             VStack(alignment: .leading, spacing: 1) {
-                Text(url.deletingPathExtension().lastPathComponent).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                HStack(spacing: 5) {
+                    if let c = DatabaseColours.colour(for: url).color { Circle().fill(c).frame(width: 8, height: 8) }
+                    Text(DatabaseNames.name(for: url)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                }
                 Text(folder).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
         }

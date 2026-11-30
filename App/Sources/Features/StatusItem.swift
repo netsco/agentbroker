@@ -140,7 +140,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let openPaths = Set(windows.compactMap { $0.session.url?.standardizedFileURL.path })
         let waiting = AppController.lastSession.filter { !openPaths.contains($0.url.standardizedFileURL.path) }
         for d in waiting {
-            let it = NSMenuItem(title: String(format: L("Unlock %@"), d.url.deletingPathExtension().lastPathComponent),
+            let it = NSMenuItem(title: String(format: L("Unlock %@"), DatabaseNames.name(for: d.url)),
                                 action: #selector(openDatabase(_:)), keyEquivalent: "")
             it.target = self; it.representedObject = d.url
             it.image = DatabaseColours.colour(for: d.url).dot(size: 12) ?? NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)
@@ -179,7 +179,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             let r = NSMenuItem(title: L("Open Recent"), action: nil, keyEquivalent: "")
             let sub = NSMenu()
             for u in recent {
-                let it = add(sub, u.deletingPathExtension().lastPathComponent, #selector(openDatabase(_:)), u)
+                let it = add(sub, DatabaseNames.name(for: u), #selector(openDatabase(_:)), u)
             }
             r.submenu = sub
             menu.addItem(r)

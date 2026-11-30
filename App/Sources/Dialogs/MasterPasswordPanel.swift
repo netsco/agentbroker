@@ -146,7 +146,8 @@ struct MasterPasswordView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.title3.weight(.semibold))
                     switch mode {
-                    case .open(let url, _), .create(let url): fileLabel(url.lastPathComponent, url)
+                    case .open(let url, _): fileLabel(DatabaseNames.name(for: url), url)
+                    case .create(let url): fileLabel(url.lastPathComponent, url)
                     case .unlock(let name, let url): fileLabel(name, url)
                     default: EmptyView()
                     }

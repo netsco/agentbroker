@@ -71,6 +71,25 @@ enum DatabaseColours {
     }
 }
 
+/// Database names, remembered from when each was last open: the name is inside the encrypted
+/// file, so without this a locked database could only be shown by its file name.
+@MainActor
+enum DatabaseNames {
+    private static let key = "DatabaseNames"
+    private static func path(_ url: URL) -> String { url.standardizedFileURL.resolvingSymlinksInPath().path }
+
+    /// The remembered name, else the file name without its extension.
+    static func name(for url: URL) -> String {
+        (UserDefaults.standard.dictionary(forKey: key) as? [String: String])?[path(url)] ?? url.deletingPathExtension().lastPathComponent
+    }
+    static func remember(_ name: String, for url: URL) {
+        var map = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+        guard map[path(url)] != name else { return }
+        map[path(url)] = name
+        UserDefaults.standard.set(map, forKey: key)
+    }
+}
+
 /// A row of colour swatches (Properties).
 struct DatabaseColourPicker: View {
     let url: URL

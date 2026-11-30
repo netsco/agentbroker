@@ -228,7 +228,7 @@ final class RecentMenuDelegate: NSObject, NSMenuDelegate {
             guard inline else { return }
             var idx = menu.index(of: sub) + 1
             for (n, u) in RecentDatabases.shared.urls.enumerated() {
-                let i = NSMenuItem(title: "\(n + 1) \(u.lastPathComponent)", action: #selector(AppController.openRecent(_:)), keyEquivalent: "")
+                let i = NSMenuItem(title: "\(n + 1) \(DatabaseNames.name(for: u))", action: #selector(AppController.openRecent(_:)), keyEquivalent: "")
                 i.target = AppController.shared; i.representedObject = u; i.toolTip = u.path; i.tag = Self.inlineTag
                 menu.insertItem(i, at: idx); idx += 1
             }
@@ -238,7 +238,7 @@ final class RecentMenuDelegate: NSObject, NSMenuDelegate {
         }
         menu.removeAllItems()
         for u in RecentDatabases.shared.urls {
-            let i = NSMenuItem(title: u.lastPathComponent, action: #selector(AppController.openRecent(_:)), keyEquivalent: "")
+            let i = NSMenuItem(title: DatabaseNames.name(for: u), action: #selector(AppController.openRecent(_:)), keyEquivalent: "")
             i.target = AppController.shared; i.representedObject = u; i.toolTip = u.path
             i.image = NSWorkspace.shared.icon(forFile: u.path); i.image?.size = NSSize(width: 16, height: 16)
             menu.addItem(i)

@@ -263,7 +263,7 @@ struct QuickFindView: View {
                 }
                 ForEach(AppController.knownClosed, id: \.url) { d in
                     Button { model.openOnDemand([d]) } label: {
-                        Label(QuickFind.label(for: d.url, name: d.url.deletingPathExtension().lastPathComponent, alwaysFolder: true), systemImage: "lock.fill")
+                        Label(DatabaseNames.name(for: d.url), systemImage: "lock.fill")
                             .font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 3)
                             .background(Capsule().strokeBorder(Color.secondary.opacity(0.35)))
                             .foregroundStyle(.secondary)
@@ -280,7 +280,7 @@ struct QuickFindView: View {
     @ViewBuilder private var closedButtons: some View {
         let closed = AppController.knownClosed
         ForEach(closed, id: \.url) { d in
-            Button(String(format: L("Unlock %@"), QuickFind.label(for: d.url, name: d.url.deletingPathExtension().lastPathComponent))) { model.openOnDemand([d]) }
+            Button(String(format: L("Unlock %@"), DatabaseNames.name(for: d.url))) { model.openOnDemand([d]) }
                 .help(d.url.path)
         }
         if closed.count > 1 { Button(L("Unlock All")) { model.openOnDemand(closed) }.keyboardShortcut(.defaultAction) }
