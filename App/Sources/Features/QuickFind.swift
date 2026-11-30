@@ -21,9 +21,12 @@ enum QuickFind {
         guard let url else { return name }
         let me = url.standardizedFileURL.path
         let known = AppController.shared.windows.compactMap(\.session.url) + AppController.knownClosed.map(\.url)
-        let clash = known.contains { $0.standardizedFileURL.path != me
-            && ($0.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(url.deletingPathExtension().lastPathComponent) == .orderedSame
-                || AppController.shared.windows.contains { w in w.session.url?.standardizedFileURL.path == $0.standardizedFileURL.path && w.session.displayName == name }) }
+        let clash = known.contains { other in
+            let path = other.standardizedFileURL.path
+            guard path != me else { return false }
+            if other.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(url.deletingPathExtension().lastPathComponent) == .orderedSame { return true }
+            return AppController.shared.windows.contains { w in w.session.url?.standardizedFileURL.path == path && w.session.displayName == name }
+        }
         return clash || alwaysFolder ? name + " · " + url.deletingLastPathComponent().lastPathComponent : name
     }
 
