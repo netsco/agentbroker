@@ -41,8 +41,13 @@ enum AgentAuthorization {
         host.setView(view)
         host.window!.title = mode == .autofill ? L("AutoFill Request") : L("AI Agent Request")
         host.window!.level = .modalPanel
+        // Shown over whatever app you're in (the browser, the terminal), even if AgentBroker
+        // isn't the active app: approval windows must never be hidden behind it.
+        host.window!.hidesOnDeactivate = false
+        host.window!.collectionBehavior.insert(.canJoinAllSpaces)
         host.window!.center()
         host.window!.makeKeyAndOrderFront(nil)
+        host.window!.orderFrontRegardless()
         // Time out unanswered requests after 2 minutes.
         let timer = Timer.scheduledTimer(withTimeInterval: 120, repeats: false) { _ in MainActor.assumeIsolated { NSApp.abortModal() } }
         RunLoop.main.add(timer, forMode: .modalPanel)
