@@ -87,8 +87,7 @@ final class AppController: NSObject {
         // Hidden in the menu bar: nothing until a database is opened from its menu.
         if AppPrefs.shared.bool("StartHidden") && AppPrefs.shared.bool("UseSystemTray") { return }
         if AppPrefs.shared.bool("ReopenAllDatabases"), !Self.lastSession.isEmpty {
-            // One unlock dialog after another (each waits for the one before to close).
-            for d in Self.lastSession { open(url: d.url, readOnly: d.readOnly) }
+            unlockAll(Self.lastSession)
             return
         }
         showStartWindowOrFront()
@@ -102,6 +101,22 @@ final class AppController: NSObject {
             return FileManager.default.fileExists(atPath: u.path) ? (u, ro) : nil
         }
     }
+    /// Opens databases: those with a password remembered in the keychain all with one Touch ID /
+    /// Mac password prompt, then an unlock dialog for each of the rest, one after another.
+    func unlockAll(_ list: [(url: URL, readOnly: Bool)]) {
+        let openPaths = Set(windows.compactMap { $0.session.url?.standardizedFileURL.path })
+        let todo = list.filter { !openPaths.contains($0.url.standardizedFileURL.path) }
+        let saved = todo.filter { SavedUnlock.isSaved($0.url) }
+        guard !saved.isEmpty else { for d in todo { open(url: d.url, readOnly: d.readOnly) }; return }
+        SavedUnlock.loadAll(saved.map(\.url)) { [weak self] found in
+            guard let self else { return }
+            for d in todo {
+                if let p = found[d.url] { self.finishOpen(url: d.url, passphrase: p, readOnly: d.readOnly) }
+                else { self.open(url: d.url, readOnly: d.readOnly) }
+            }
+        }
+    }
+
     static func rememberSession(_ windows: [MainWindowController]) {
         let list = windows.compactMap { wc in wc.session.url.map { (wc.session.isReadOnly ? "ro:" : "") + $0.path } }
         UserDefaults.standard.set(list, forKey: "LastSessionDatabases")

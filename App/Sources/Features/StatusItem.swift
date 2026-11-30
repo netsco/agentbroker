@@ -114,6 +114,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         return img
     }
 
+    @objc func unlockAllWaiting() {
+        NSApp.activate(ignoringOtherApps: true)
+        AppController.shared.unlockAll(AppController.lastSession)
+    }
+
     @objc func openDatabase(_ sender: NSMenuItem) {
         guard let u = sender.representedObject as? URL else { return }
         NSApp.activate(ignoringOtherApps: true)
@@ -141,6 +146,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             it.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)
             RecentMenuDelegate.showFolder(of: d.url, on: it)
             menu.addItem(it)
+        }
+        if waiting.count > 1 {
+            let all = NSMenuItem(title: L("Unlock All"), action: #selector(unlockAllWaiting), keyEquivalent: "")
+            all.target = self
+            all.image = NSImage(systemSymbolName: "lock.open.fill", accessibilityDescription: nil)
+            menu.insertItem(all, at: 0)
         }
         if !waiting.isEmpty { menu.addItem(.separator()) }
         for wc in windows {

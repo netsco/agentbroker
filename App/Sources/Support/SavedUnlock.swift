@@ -133,6 +133,36 @@ enum SavedUnlock {
         return attempt
     }
 
+    /// Several saved passwords with one Touch ID / Mac password prompt: the items are read in
+    /// turn with the same authentication context, so only the first read asks. Items whose
+    /// protection that one check doesn't satisfy (or that fail) are left out of the result.
+    static func loadAll(_ urls: [URL], completion: @escaping @MainActor ([URL: String]) -> Void) {
+        let ctx = LAContext()
+        ctx.localizedReason = urls.count == 1 ? String(format: L("unlock “%@”"), urls[0].lastPathComponent)
+            : String(format: L("unlock %d databases"), urls.count)
+        let items = urls.map { ($0, key($0)) }
+        nonisolated(unsafe) let c = ctx
+        nonisolated(unsafe) let base = items.map { (u, k) -> (URL, String, [String: Any]) in
+            var q = query(k); q[kSecReturnData as String] = true; q[kSecUseAuthenticationContext as String] = ctx
+            return (u, k, q)
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            var found: [(URL, String, String)] = []
+            for (u, k, q) in base {
+                var out: CFTypeRef?
+                if SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
+                   let v = (out as? Data).flatMap({ String(data: $0, encoding: .utf8) }) { found.append((u, k, v)) }
+            }
+            c.invalidate()
+            nonisolated(unsafe) let result = found
+            onMainRunLoop {
+                var map: [URL: String] = [:]
+                for (u, k, v) in result { fromKeychain.insert(k); map[u] = v }
+                completion(map)
+            }
+        }
+    }
+
     /// Runs on the main thread from any run-loop mode, including inside modal dialogs and
     /// while a main-queue block is still on the stack (where DispatchQueue.main can't run).
     nonisolated static func onMainRunLoop(_ work: @escaping @MainActor () -> Void) {
