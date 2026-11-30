@@ -89,6 +89,8 @@ Windows version: the same screens, settings and behaviour, in native Mac control
 **Mac-only additions**
 - [Browser AutoFill](#browser-autofill) through the system credential provider.
 - [AI agent access](#ai-agent-access) with per-request authorisation.
+- **Quick Find** (⌃⌥Space from any app, changeable in Options › Shortcuts): search every unlocked database and copy the password (↩), username (⇧↩) or one-time code (⌥↩), open the URL (⌘O) or show the entry (⌘↩).
+- Per-database **Remember in Keychain**: unlock with Touch ID (or your Mac password).
 - A Safety Archive of automatic backups ([below](#data-safety-saving-and-backups)).
 - Locking on screen lock, sleep and system-wide idle time.
 - Windows can be excluded from screen capture (on by default, as upstream).
@@ -169,6 +171,9 @@ How it works:
   **encrypted** copy of the AutoFill database for the extension: if the app isn't running,
   the extension unlocks that copy itself (master password, or Touch ID / login password if
   enabled) and logs the fill.
+- **One-time codes** (macOS 15+): Safari offers the entry's TOTP code in a verification-code
+  field. Within 2 minutes of an approved login fill for the same site it fills without asking
+  again; otherwise it gets its own approval.
 
 ### Chrome, Edge, Brave and Firefox: browser extension
 
@@ -183,7 +188,8 @@ browser, with buttons to copy the extensions-page address and the folder path:
   or have it signed by Mozilla.
 
 Click into a login field and use the Password Safe button in it, or the toolbar button
-(search all entries, *New login for this site…*). Security:
+(search all entries, *New login for this site…*). In a verification-code field the button
+fills the entry's TOTP code, with the same rules as Safari. Security:
 - Off until you turn it on; Manage › Browser Extension… turns it off again.
 - The app accepts requests only from its own `pwsafe-browser-host` (checked by code hash)
   **started by a signed Chrome, Edge, Brave or Firefox** (checked by code signature), and the

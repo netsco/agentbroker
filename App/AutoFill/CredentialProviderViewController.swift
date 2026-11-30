@@ -22,6 +22,11 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         model.complete = { [weak self] user, password in
             self?.extensionContext.completeRequest(withSelectedCredential: ASPasswordCredential(user: user, password: password), completionHandler: nil)
         }
+        model.completeCode = { [weak self] code in
+            if #available(macOS 15.0, *) {
+                self?.extensionContext.completeOneTimeCodeRequest(using: ASOneTimeCodeCredential(code: code), completionHandler: nil)
+            }
+        }
         let host = NSHostingView(rootView: PickerView(model: model))
         host.frame = NSRect(origin: .zero, size: Self.listSize)
         view = host
@@ -48,6 +53,29 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         model.preselect = credentialIdentity.recordIdentifier.flatMap(UUID.init(uuidString:))
         model.hosts = [AutoFillShared.host(credentialIdentity.serviceIdentifier.identifier) ?? credentialIdentity.serviceIdentifier.identifier]
         model.start()
+    }
+
+    /// Safari's verification-code field (macOS 15+): our entries with one-time codes.
+    @available(macOS 15.0, *)
+    override func prepareOneTimeCodeCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
+        model.codeMode = true
+        prepareCredentialList(for: serviceIdentifiers)
+    }
+
+    /// A suggestion picked in Safari's list: a login or (macOS 15+) a one-time code.
+    override func prepareInterfaceToProvideCredential(for credentialRequest: any ASCredentialRequest) {
+        if #available(macOS 15.0, *), credentialRequest.type == .oneTimeCode { model.codeMode = true }
+        let identity = credentialRequest.credentialIdentity
+        model.compact = true
+        preferredContentSize = Self.compactSize
+        (view as? NSHostingView<PickerView>)?.setFrameSize(Self.compactSize)
+        model.preselect = identity.recordIdentifier.flatMap(UUID.init(uuidString:))
+        model.hosts = [AutoFillShared.host(identity.serviceIdentifier.identifier) ?? identity.serviceIdentifier.identifier]
+        model.start()
+    }
+
+    override func provideCredentialWithoutUserInteraction(for credentialRequest: any ASCredentialRequest) {
+        extensionContext.cancelRequest(withError: NSError(domain: ASExtensionErrorDomain, code: ASExtensionError.userInteractionRequired.rawValue))
     }
 
     override func provideCredentialWithoutUserInteraction(for credentialIdentity: ASPasswordCredentialIdentity) {
@@ -79,6 +107,9 @@ final class PickerModel: ObservableObject {
         AuditLog.append(r)
     }
     var complete: (String, String) -> Void = { _, _ in }
+    /// Filling a verification-code field rather than a login.
+    var codeMode = false
+    var completeCode: (String) -> Void = { _ in }
 
     var fileUUID: String? {
         guard let u = AutoFillShared.mirrorURL, let d = try? Data(contentsOf: u), d.count > 200 else { return nil }
@@ -105,7 +136,7 @@ final class PickerModel: ObservableObject {
                 // The app answered: use its approval flow even with no match for this site,
                 // so the user can search the database from here.
                 if let r, r.status == .ok, let list = r.services {
-                    self.remote = list
+                    self.remote = self.codeMode ? list.filter { $0.fields.contains("totp") } : list
                     if let p = self.preselect, let s = list.first(where: { $0.id == p.uuidString }) { self.pickRemote(s) }
                     else { self.compact = false }   // the picked login isn't available: show the list
                 } else {
@@ -132,7 +163,8 @@ final class PickerModel: ObservableObject {
             let r = BridgeClient.send(req, timeout: 10)
             DispatchQueue.main.async {
                 guard seq == self.searchSeq else { return }   // a newer search superseded this one
-                self.searchResults = r?.services ?? []
+                let found = r?.services ?? []
+                self.searchResults = self.codeMode ? found.filter { $0.fields.contains("totp") } : found
             }
         }
     }
@@ -160,12 +192,15 @@ final class PickerModel: ObservableObject {
     func pickRemote(_ s: AgentProtocol.ServiceInfo) {
         waiting = true
         pendingName = [s.name, s.username].filter { !$0.isEmpty }.joined(separator: " — ")
-        let req = AgentProtocol.Request(op: .autofill, mode: .autofill, client: "AutoFill", hosts: hosts, entryID: s.id, database: s.database)
+        let req = AgentProtocol.Request(op: codeMode ? .autofillCode : .autofill, mode: .autofill, client: "AutoFill",
+                                        hosts: hosts, entryID: s.id, database: s.database)
         DispatchQueue.global().async {
             let r = BridgeClient.send(req)
             DispatchQueue.main.async {
                 self.waiting = false
-                if let r, r.status == .ok, let u = r.values?["username"], let p = r.values?["password"] {
+                if let r, r.status == .ok, let code = r.values?["code"], self.codeMode {
+                    self.completeCode(code)      // the app logged it
+                } else if let r, r.status == .ok, let u = r.values?["username"], let p = r.values?["password"] {
                     self.complete(u, p)          // the app logged it
                 } else if let r, r.status == .denied {
                     self.compact = false
@@ -206,14 +241,32 @@ final class PickerModel: ObservableObject {
     var candidates: [Entry] {
         guard let db else { return [] }
         let matched = AutoFillShared.matches(db, serviceHosts: hosts)
-        let pool = search.isEmpty ? (matched.isEmpty ? db.entries : matched) : db.entries
+        let all = codeMode ? db.entries.filter { Self.totp(for: $0, in: db) != nil } : db.entries
+        let pool = search.isEmpty ? (matched.isEmpty ? all : matched.filter { all.contains($0) }) : all
         let q = search.lowercased()
         return pool.filter { e in q.isEmpty || e.title.lowercased().contains(q) || e.username.lowercased().contains(q) || e.url.lowercased().contains(q) }
             .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
+    /// Aliases without their own key, and shortcuts, use the base entry's (upstream UseBaseTotp).
+    static func totp(for e: Entry, in db: PasswordDatabase) -> TOTPParameters? {
+        switch e.kind {
+        case .shortcut: db.base(of: e)?.totp
+        case .alias: e.totp ?? db.base(of: e)?.totp
+        case .normal: e.totp
+        }
+    }
+
     func pick(_ e: Entry) {
         guard let db else { return }
+        if codeMode {
+            guard let code = try? Self.totp(for: e, in: db)?.codeString(at: Date()) else {
+                error = NSLocalizedString("That entry has no valid one-time code.", comment: ""); return
+            }
+            log("autofill-code", decision: "approved", entry: e.group.isEmpty ? e.title : e.group + "." + e.title)
+            completeCode(code)
+            return
+        }
         let src: Entry = { if case .shortcut = e.kind, let b = db.base(of: e) { return b }; return e }()
         log("autofill", decision: "approved", entry: e.group.isEmpty ? e.title : e.group + "." + e.title,
             detail: AutoFillShared.matches(db, serviceHosts: hosts).contains(where: { $0.uuid == e.uuid }) ? nil : "picked an entry not matching the site")

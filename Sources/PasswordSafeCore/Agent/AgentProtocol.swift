@@ -45,7 +45,7 @@ public enum AgentProtocol {
     }
 
     public struct Request: Codable, Sendable {
-        public enum Op: String, Codable, Sendable { case hello, list, secrets, autofillList, autofill, autofillSearch, autofillCreate }
+        public enum Op: String, Codable, Sendable { case hello, list, secrets, autofillList, autofill, autofillSearch, autofillCreate, autofillCode }
         public var v = AgentProtocol.version
         public var op: Op
         public var mode: Mode?

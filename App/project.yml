@@ -146,6 +146,7 @@ targets:
           NSExtensionAttributes:
             ASCredentialProviderExtensionCapabilities:
               ProvidesPasswords: true
+              ProvidesOneTimeCodes: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.pwsafe.mac.PasswordSafe.AutoFill

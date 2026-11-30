@@ -15,6 +15,8 @@ final class AgentBridge {
     private var source: DispatchSourceRead?
     private let ioQueue = DispatchQueue(label: "pwsafe.agent.io", attributes: .concurrent)
     var pendingCreate: PendingCreate?
+    /// Entries whose login was just filled after approval (for the follow-on one-time code).
+    var recentFills: [UUID: Date] = [:]
 
     var isEnabled: Bool { AppPrefs.shared.boolDefault("AgentAccessEnabled", false) }
 
@@ -134,7 +136,7 @@ final class AgentBridge {
     }
 
     func handle(_ req: AgentProtocol.Request, peer: PeerInfo) -> AgentProtocol.Response {
-        if [.autofillList, .autofill, .autofillSearch, .autofillCreate].contains(req.op) { return handleAutoFill(req, peer: peer) }
+        if [.autofillList, .autofill, .autofillSearch, .autofillCreate, .autofillCode].contains(req.op) { return handleAutoFill(req, peer: peer) }
         guard isEnabled else {
             return .init(status: .denied, message: "AI agent access is turned off in Password Safe (Manage › AI Agents…).")
         }
@@ -154,7 +156,7 @@ final class AgentBridge {
         switch req.op {
         case .hello:
             return .init(status: .ok, message: "Password Safe agent bridge v\(AgentProtocol.version)")
-        case .autofillList, .autofill, .autofillSearch, .autofillCreate:
+        case .autofillList, .autofill, .autofillSearch, .autofillCreate, .autofillCode:
             return .init(status: .error, message: "unreachable")
         case .list:
             // Entry names and usernames only go to our own verified pwsafe-agent (CLI or MCP).
@@ -479,6 +481,7 @@ extension AgentBridge {
         case .autofillList: "autofill-list"
         case .autofillSearch: "autofill-search"
         case .autofillCreate: "autofill-create"
+        case .autofillCode: "autofill-code"
         default: "autofill"
         }
         var rec = AuditRecord(event: event, peer: peer, req: req)
@@ -516,7 +519,8 @@ extension AgentBridge {
         func info(_ s: DatabaseSession, _ e: Entry) -> AgentProtocol.ServiceInfo {
             let r = resolved(s, e)
             var i = AgentProtocol.ServiceInfo(id: e.uuid.uuidString, name: e.title, group: e.group, url: r.url,
-                                              username: r.username, fields: ["username", "password"])
+                                              username: r.username,
+                                              fields: ["username", "password"] + (TOTPSupport.parameters(for: e, in: s.db) != nil ? ["totp"] : []))
             i.database = Self.key(s)
             return i
         }
@@ -560,6 +564,40 @@ extension AgentBridge {
                                           request: req, peer: peer, record: rec)
             return .init(status: .ok, message: Self.pendingCreateMarker)
 
+        case .autofillCode:
+            // A one-time code. Straight after an approved login fill for the same entry (two
+            // minutes), no second prompt; otherwise the same approval as a fill.
+            guard let id = req.entryID.flatMap(UUID.init(uuidString:)) else { return .init(status: .notFound, message: "No such entry.") }
+            let found = sessions.filter { s in s.entry(id) != nil && (req.database == nil || Self.key(s) == req.database) }
+            guard let s = found.first, let e = s.entry(id), let params = TOTPSupport.parameters(for: e, in: s.db) else {
+                return .init(status: .notFound, message: "That entry has no one-time code.")
+            }
+            rec.database = s.displayName
+            let title = e.group.isEmpty ? e.title : e.group + "." + e.title
+            rec.entries = [title]
+            let matchesSite = AutoFillShared.matches(s.db, serviceHosts: hosts).contains(where: { $0.uuid == e.uuid })
+            if !matchesSite { rec.detail = "entry doesn't match the requesting site" }
+            if let t = recentFills[e.uuid], Date().timeIntervalSince(t) < 120, matchesSite, peer.isOurAutoFillExtension || peer.isBrowserHost {
+                rec.method = "after approved login fill"
+            } else {
+                let generation = s.lockGeneration
+                let site = siteLabel + (matchesSite ? "" : "  ⚠︎ " + String(format: L("this login is saved for %@"), AutoFillShared.host(resolved(s, e).url) ?? L("no website")))
+                guard let decision = AgentAuthorization.ask(request: req, mode: .autofill, peer: peer,
+                                                            items: [(site, "one-time code", e)], session: s) else {
+                    rec.decision = "denied"; AgentAudit.shared.record(rec)
+                    return .init(status: .denied, message: "The user denied the request.")
+                }
+                guard !s.isLocked, s.lockGeneration == generation else {
+                    rec.decision = "locked"; AgentAudit.shared.record(rec)
+                    return .init(status: .locked, message: "locked")
+                }
+                rec.method = decision.method
+            }
+            guard let code = try? params.codeString(at: Date()) else { return .init(status: .error, message: "The one-time code key is invalid.") }
+            recentFills[e.uuid] = nil   // one code per approval
+            rec.decision = "approved"; AgentAudit.shared.record(rec)
+            return .init(status: .ok, values: ["code": code])
+
         default:
             guard let id = req.entryID.flatMap(UUID.init(uuidString:)) else { return .init(status: .notFound, message: "No such entry.") }
             let candidates = sessions.filter { s in s.entry(id) != nil && (req.database == nil || Self.key(s) == req.database) }
@@ -584,6 +622,7 @@ extension AgentBridge {
             }
             let r = resolved(s, e)
             s.noteAccess(e.uuid)
+            if matchesSite { recentFills[e.uuid] = Date() }   // its one-time code may follow without a second prompt
             rec.decision = "approved"; rec.method = decision.method; rec.entries = [title]
             AgentAudit.shared.record(rec)
             return .init(status: .ok, values: ["username": r.username, "password": s.db.resolvedPassword(e)])

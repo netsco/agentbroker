@@ -168,6 +168,8 @@ System: [ ] menu bar extra (tray) on/off; recent entries N; MRU N; MRU on File m
 ## AutoFill (macOS-only addition)
 - [x] Credential provider extension for Safari / apps (search, new login, multiple databases)
 - [x] Chrome / Edge / Brave extension via native messaging (same approval and access log)
+- [x] One-time codes (TOTP) in Safari (macOS 15+) and the browser extension
+- [x] Quick Find: global-hotkey search panel across unlocked databases
 
 ## AI agent access (macOS-only addition) — see docs/AI-AGENTS.md
 - [x] pwsafe-agent CLI (list / exec inject / get reveal), bundled in the app

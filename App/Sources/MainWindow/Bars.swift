@@ -53,11 +53,19 @@ final class FindBar: NSView, NSSearchFieldDelegate {
         ])
         stack.spacing = 6
         stack.edgeInsets = NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
+        // The bar sits under the list (even while hidden), so it must never set the list's
+        // minimum width: the less important buttons drop out first when it's narrow.
+        let views = stack.arrangedSubviews
+        for (i, p) in [(8, 100), (7, 150), (6, 200), (5, 250), (4, 300)] as [(Int, Float)] where i < views.count {
+            stack.setVisibilityPriority(NSStackView.VisibilityPriority(rawValue: p), for: views[i])
+        }
+        stack.setClippingResistancePriority(.defaultLow, for: .horizontal)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
                                      stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-                                     field.widthAnchor.constraint(greaterThanOrEqualToConstant: 220)])
+                                     field.widthAnchor.constraint(greaterThanOrEqualToConstant: 100)])
+        let roomy = field.widthAnchor.constraint(greaterThanOrEqualToConstant: 220); roomy.priority = .init(240); roomy.isActive = true
         let sep = NSBox(); sep.boxType = .separator; sep.translatesAutoresizingMaskIntoConstraints = false; addSubview(sep)
         NSLayoutConstraint.activate([sep.topAnchor.constraint(equalTo: topAnchor), sep.leadingAnchor.constraint(equalTo: leadingAnchor), sep.trailingAnchor.constraint(equalTo: trailingAnchor)])
     }

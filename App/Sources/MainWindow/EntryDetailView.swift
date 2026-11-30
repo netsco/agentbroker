@@ -16,13 +16,16 @@ final class DetailModel: ObservableObject {
 struct EntryDetailView: View {
     @ObservedObject var model: DetailModel
     @State private var reveal = false
+    @State private var revealCode = false
+    @State private var revealNotes = false
 
     var body: some View {
         Group {
             if let e = model.entry, let owner = model.owner {
-                EntryDetailContent(entry: e, owner: owner, reveal: $reveal)
+                EntryDetailContent(entry: e, owner: owner, reveal: $reveal, revealCode: $revealCode, revealNotes: $revealNotes)
                     .id(e.uuid)
-                    .onChange(of: e.uuid) { reveal = false }
+                    .onAppear { revealNotes = owner.session.prefs.bool("ShowNotesDefault") }
+                    .onChange(of: e.uuid) { reveal = false; revealCode = false; revealNotes = owner.session.prefs.bool("ShowNotesDefault") }
             } else if let g = model.groupName {
                 placeholder(symbol: "folder", title: g.isEmpty ? L("All Entries") : g,
                             subtitle: String(format: L("%d entries"), model.groupCount ?? 0))
@@ -47,10 +50,16 @@ private struct EntryDetailContent: View {
     let entry: Entry
     let owner: MainWindowController
     @Binding var reveal: Bool
+    @Binding var revealCode: Bool
+    /// Notes start hidden unless Options › Display › Show Notes is on.
+    @Binding var revealNotes: Bool
 
     var db: PasswordDatabase { owner.session.db }
     var src: Entry { owner.resolvedForUse(entry) }
     var password: String { db.resolvedPassword(entry) }
+    var noteLines: [String] {
+        src.notes.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+    }
 
     var body: some View {
         ScrollView {
@@ -66,7 +75,7 @@ private struct EntryDetailContent: View {
                             .buttonStyle(.borderless).help(reveal ? L("Hide password") : L("Show password"))
                     }
                     if let t = TOTPSupport.parameters(for: entry, in: db) {
-                        TOTPRow(params: t) { owner.copyAuthCode(nil) }
+                        TOTPRow(params: t, reveal: $revealCode) { owner.copyAuthCode(nil) }
                     }
                     if !src.url.isEmpty {
                         FieldRow(label: L("URL"), value: src.url, copy: { owner.copyURL(nil) }) {
@@ -92,9 +101,30 @@ private struct EntryDetailContent: View {
 
                 if !src.notes.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(L("Notes")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        Text(src.notes.replacingOccurrences(of: "\r\n", with: "\n"))
-                            .font(Font(Fonts.notes)).textSelection(.enabled)
+                        HStack {
+                            Text(L("Notes")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            Spacer()
+                            Button { owner.copyNotes(nil) } label: { Image(systemName: "doc.on.doc") }
+                                .buttonStyle(.borderless).help(L("Copy Notes"))
+                            Button { revealNotes.toggle() } label: { Image(systemName: revealNotes ? "eye.slash" : "eye") }
+                                .buttonStyle(.borderless).help(revealNotes ? L("Hide notes") : L("Show notes"))
+                        }
+                        Group {
+                            if revealNotes {
+                                // One row per line, each with its own copy button (notes often hold
+                                // extra credentials: PINs, recovery codes, security answers).
+                                VStack(alignment: .leading, spacing: 2) {
+                                    ForEach(Array(noteLines.enumerated()), id: \.offset) { _, line in
+                                        NoteLine(text: line) {
+                                            Clipboard.shared.copy(line, sensitive: true, action: L("Line copied"),
+                                                                  excludeFromHistory: owner.session.prefs.bool("ExcludeFromClipboardHistory"))
+                                        }
+                                    }
+                                }
+                            } else {
+                                Text("••••••••").font(Font(Fonts.notes))
+                            }
+                        }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(10)
                             .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
@@ -190,14 +220,39 @@ extension FieldRow where Accessory == EmptyView {
     }
 }
 
+/// A line of the notes with a copy button that appears on hover (blank lines have none).
+private struct NoteLine: View {
+    let text: String
+    let copy: () -> Void
+    @State private var hover = false
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(text.isEmpty ? " " : text).font(Font(Fonts.notes)).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if !text.trimmingCharacters(in: .whitespaces).isEmpty {
+                Button(action: copy) { Image(systemName: "doc.on.doc").font(.caption) }
+                    .buttonStyle(.borderless).help(L("Copy this line"))
+                    .opacity(hover ? 1 : 0)
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+    }
+}
+
 private struct TOTPRow: View {
     let params: TOTPParameters
+    /// Hidden until revealed, like the password (its own toggle).
+    @Binding var reveal: Bool
     let copy: () -> Void
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
             let code = (try? params.codeString(at: ctx.date)) ?? "—"
             let left = params.secondsRemaining(at: ctx.date)
-            FieldRow(label: L("Authentication Code"), value: code.count == 6 ? code.prefix(3) + " " + code.suffix(3) : code, monospaced: true, copy: copy) {
+            let shown = !reveal ? "••• •••" : code.count == 6 ? code.prefix(3) + " " + code.suffix(3) : code
+            FieldRow(label: L("Authentication Code"), value: shown, monospaced: reveal, copy: copy) {
+                Button { reveal.toggle() } label: { Image(systemName: reveal ? "eye.slash" : "eye") }
+                    .buttonStyle(.borderless).help(reveal ? L("Hide code") : L("Show code"))
                 ZStack {
                     Circle().stroke(Color.secondary.opacity(0.25), lineWidth: 3)
                     Circle().trim(from: 0, to: CGFloat(left) / CGFloat(params.timeStep))

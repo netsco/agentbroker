@@ -452,6 +452,8 @@ struct ShortcutsTab: View {
                 .disabled(m.bools["HotKeyEnabled"] != true)
             }
             .padding(.leading, 12)
+            Text(L("Quick Find")).font(.headline)
+            QuickFindShortcutRow().padding(.leading, 12)
             Text(L("Program Shortcuts")).font(.headline)
             Table(m.shortcutRows, selection: $selection) {
                 TableColumn(L("Menu Item")) { r in
@@ -540,6 +542,24 @@ struct SystemTab: View {
                 .padding(6).frame(maxWidth: .infinity, alignment: .leading)
             }
             Toggle(L("Open database read-only by default"), isOn: m.bool("DefaultOpenRO"))
+        }
+    }
+}
+
+
+/// Quick Find's shortcut (applies at once; not part of the upstream preference set).
+struct QuickFindShortcutRow: View {
+    @State private var enabled = GlobalHotKey.quickFindEnabled
+    @State private var key = GlobalHotKey.quickFindKey
+    var body: some View {
+        HStack {
+            Toggle(L("Enable"), isOn: $enabled).onChange(of: enabled) { GlobalHotKey.quickFindEnabled = enabled }
+            ShortcutRecorder(display: GlobalHotKey.display(key)) { e in
+                guard let e else { key = GlobalHotKey.quickFindDefault; GlobalHotKey.quickFindKey = key; return }
+                if let v = GlobalHotKey.encode(e) { key = v; GlobalHotKey.quickFindKey = v } else { NSSound.beep() }
+            }
+            .disabled(!enabled)
+            Text(L("Search open databases from anywhere and copy a username, password or code.")).font(.caption).foregroundStyle(.secondary)
         }
     }
 }

@@ -93,6 +93,7 @@ func handle(_ m: Message) -> Reply {
     case "search": op = .autofillSearch
     case "fill": op = .autofill
     case "create": op = .autofillCreate
+    case "code": op = .autofillCode
     default: return Reply(id: m.id, status: "error", message: "unknown request")
     }
     var req = AgentProtocol.Request(op: op, mode: .autofill, client: "Browser extension", hosts: [site],

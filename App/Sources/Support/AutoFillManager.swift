@@ -37,16 +37,25 @@ final class AutoFillManager {
     }
 
     func publishIdentities(_ db: PasswordDatabase) {
-        let identities: [ASPasswordCredentialIdentity] = db.entries.compactMap { e in
+        var identities: [any ASCredentialIdentity] = []
+        for e in db.entries {
             let src: Entry = { if case .shortcut = e.kind, let b = db.base(of: e) { return b }; return e }()
-            guard let host = AutoFillShared.host(src.url), !src.username.isEmpty else { return nil }
-            return ASPasswordCredentialIdentity(serviceIdentifier: ASCredentialServiceIdentifier(identifier: host, type: .domain),
-                                                user: src.username, recordIdentifier: e.uuid.uuidString)
+            guard let host = AutoFillShared.host(src.url) else { continue }
+            let service = ASCredentialServiceIdentifier(identifier: host, type: .domain)
+            if !src.username.isEmpty {
+                identities.append(ASPasswordCredentialIdentity(serviceIdentifier: service, user: src.username, recordIdentifier: e.uuid.uuidString))
+            }
+            // One-time codes (macOS 15+): offered in Safari's verification-code fields.
+            if #available(macOS 15.0, *), TOTPSupport.parameters(for: e, in: db) != nil {
+                let label = src.username.isEmpty ? e.title : src.username
+                identities.append(ASOneTimeCodeCredentialIdentity(serviceIdentifier: service, label: label, recordIdentifier: e.uuid.uuidString))
+            }
         }
         let store = ASCredentialIdentityStore.shared
+        nonisolated(unsafe) let all = identities
         store.getState { state in
             guard state.isEnabled else { return }
-            store.replaceCredentialIdentities(with: identities) { ok, err in
+            store.replaceCredentialIdentities(all) { ok, err in
                 if let err { NSLog("AutoFill identities: %@", err.localizedDescription) }
             }
         }

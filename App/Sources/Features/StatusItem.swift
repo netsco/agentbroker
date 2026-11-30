@@ -141,6 +141,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             menu.addItem(close)
             menu.addItem(.separator())
         }
+        let qf = add(menu, L("Quick Find…"), #selector(quickFind))
+        if GlobalHotKey.quickFindEnabled { qf.toolTip = GlobalHotKey.display(GlobalHotKey.quickFindKey) }
         add(menu, L("Open…"), #selector(openOther))
         menu.addItem(.separator())
         add(menu, L("Clear Clipboard"), #selector(clearClipboard))
@@ -321,6 +323,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
     @objc private func showAbout() { NSApp.activate(ignoringOtherApps: true); AboutPanel.show() }
     @objc private func quit() { NSApp.terminate(nil) }
+    @objc private func quickFind() { QuickFind.show() }
 }
 
 

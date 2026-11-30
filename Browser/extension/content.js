@@ -70,6 +70,16 @@
     for (let j = i - 1; j >= 0; j--) if (TEXTLIKE.has(inputs[j].type) && !isPassword(inputs[j])) return inputs[j];
     return null;
   }
+  /** A verification-code box: autocomplete="one-time-code", or named/shaped like one. */
+  function isCodeField(el) {
+    if (!isInput(el) || !visible(el) || !TEXTLIKE.has(el.type) && el.type !== "number") return false;
+    if (/one-time-code/.test(el.autocomplete)) return true;
+    const h = hint(el);
+    const named = /\botp\b|totp|2fa|mfa|one.?time|verification.?code|security.?code|auth.?code|\bcode\b|token/.test(h);
+    const shaped = el.inputMode === "numeric" || (el.maxLength >= 6 && el.maxLength <= 8);
+    return named && (shaped || /otp|totp|2fa|one.?time/.test(h));
+  }
+
   function isLoginField(el) {
     if (!isInput(el) || !visible(el)) return false;
     if (isPassword(el)) return true;
@@ -105,11 +115,25 @@
   }
 
   api.runtime.onMessage.addListener((msg) => {
-    if (!msg || msg.type !== "pwsafe-fill") return;
+    if (!msg || (msg.type !== "pwsafe-fill" && msg.type !== "pwsafe-code")) return;
     if (msg.origin !== location.origin) return;     // only fill the page the user approved
     closePanel();
-    fill(msg.username, msg.password);
+    if (msg.type === "pwsafe-code") fillCode(msg.code); else fill(msg.username, msg.password);
   });
+
+  /** One box, or a row of single-digit boxes. */
+  function fillCode(code) {
+    const target = lastField && lastField.isConnected && isCodeField(lastField) ? lastField
+      : deepAll(document, "input").find(isCodeField);
+    if (!target || !code) return;
+    const scope = scopeOf(target);
+    const singles = deepAll(scope, "input").filter((x) => visible(x) && x.maxLength === 1);
+    if (target.maxLength === 1 && singles.length >= code.length) {
+      [...code].forEach((ch, i) => setValue(singles[i], ch));
+    } else {
+      setValue(target, code);
+    }
+  }
 
   // ---------- in-page button and dropdown (closed shadow root) ----------
 
@@ -259,14 +283,15 @@
     place(lastField, u.panel, true);
     u.panel.hidden = false;
     render(message("Loading…", "busy"));
+    codeMode = isCodeField(lastField);
     const r = await send({ type: "list" });
     if (r.status !== "ok") { render(message(explain(r, "Password Safe isn't available."), "err")); return; }
-    renderList(r.services || []);
+    renderList((r.services || []).filter((s) => !codeMode || (s.fields || []).includes("totp")));
   }
 
   function renderList(services, note) {
     const list = el("div", "list");
-    if (!services.length) list.append(el("div", "empty", "No saved login for this site."));
+    if (!services.length) list.append(el("div", "empty", codeMode ? "No one-time code saved for this site." : "No saved login for this site."));
     for (const s of services) {
       const b = el("button", "row");
       const txt = el("div", "txt");
@@ -278,14 +303,15 @@
       b.addEventListener("click", (e) => { if (e.isTrusted) pick(s); });
       list.append(b);
     }
-    render(...(note ? [note] : []), list, footer());
+    render(...(note ? [note] : []), list, ...(codeMode ? [] : [footer()]));
     lastServices = services;
   }
   let lastServices = [];
+  let codeMode = false;   // the field is a verification-code box
 
   async function pick(s) {
     renderList(lastServices, message("Approve the request in Password Safe…", "busy"));
-    const r = await send({ type: "fill", entryID: s.id, database: s.database });
+    const r = await send({ type: codeMode ? "code" : "fill", entryID: s.id, database: s.database });
     if (r.status === "ok") closePanel();
     else renderList(lastServices, message(explain(r, "Not filled."), "err"));
   }
@@ -303,13 +329,14 @@
   document.addEventListener("focusin", (e) => {
     if (!e.isTrusted) return;
     const t = e.composedPath()[0];   // the real input, even inside a web component
-    if (isLoginField(t)) { lastField = t; showButton(t); }
+    if (isCodeField(t) || isLoginField(t)) { lastField = t; showButton(t); }
   }, true);
 
   document.addEventListener("mousedown", (e) => {
     if (!ui || e.composedPath().includes(ui.host)) return;
     closePanel();
-    if (!isLoginField(e.composedPath()[0])) hideButton();
+    const t = e.composedPath()[0];
+    if (!isLoginField(t) && !isCodeField(t)) hideButton();
   }, true);
 
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePanel(); }, true);

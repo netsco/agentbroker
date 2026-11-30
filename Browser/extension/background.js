@@ -40,9 +40,10 @@ function originOf(url) {
 
 /** Sends filled values to exactly one frame, which re-checks its own origin before filling. */
 async function deliver(tabId, frameId, origin, values) {
-  try {
-    await api.tabs.sendMessage(tabId, { type: "pwsafe-fill", origin, username: values.username, password: values.password }, { frameId });
-  } catch { /* the page went away */ }
+  const msg = values.code != null
+    ? { type: "pwsafe-code", origin, code: values.code }
+    : { type: "pwsafe-fill", origin, username: values.username, password: values.password };
+  try { await api.tabs.sendMessage(tabId, msg, { frameId }); } catch { /* the page went away */ }
 }
 
 async function handle(msg, tabId, frameId, origin) {
@@ -53,6 +54,11 @@ async function handle(msg, tabId, frameId, origin) {
       return ask({ op: "search", origin, query: String(msg.query || "") });
     case "fill": {
       const r = await ask({ op: "fill", origin, entryID: String(msg.entryID || ""), database: msg.database || null });
+      if (r.status === "ok" && r.values) { await deliver(tabId, frameId, origin, r.values); return { status: "ok" }; }
+      return r;
+    }
+    case "code": {
+      const r = await ask({ op: "code", origin, entryID: String(msg.entryID || ""), database: msg.database || null });
       if (r.status === "ok" && r.values) { await deliver(tabId, frameId, origin, r.values); return { status: "ok" }; }
       return r;
     }

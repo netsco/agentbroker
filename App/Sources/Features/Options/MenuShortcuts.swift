@@ -197,6 +197,20 @@ final class GlobalHotKey {
     private var ref: EventHotKeyRef?
     private var handler: EventHandlerRef?
     private var registered: Int = 0
+    private var quickRef: EventHotKeyRef?
+    private var quickRegistered: Int = 0
+
+    /// Quick Find (Mac addition): its own shortcut, default ⌃⌥Space, stored outside the
+    /// upstream preference set.
+    static let quickFindDefault = kVK_Space | ((controlKey | optionKey) << 16)
+    static var quickFindEnabled: Bool {
+        get { UserDefaults.standard.object(forKey: "QuickFindEnabled") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "QuickFindEnabled"); shared.sync() }
+    }
+    static var quickFindKey: Int {
+        get { UserDefaults.standard.object(forKey: "QuickFindHotKey") as? Int ?? quickFindDefault }
+        set { UserDefaults.standard.set(newValue, forKey: "QuickFindHotKey"); shared.sync() }
+    }
 
     static func encode(_ e: NSEvent) -> Int? {
         let m = e.modifierFlags
@@ -244,22 +258,36 @@ final class GlobalHotKey {
     /// Registers or unregisters to match the preferences.
     func sync() {
         let ap = AppPrefs.shared
-        let want = ap.bool("HotKeyEnabled") ? ap.int("HotKey") : 0
-        guard want != registered else { return }
-        if let r = ref { UnregisterEventHotKey(r); ref = nil }
-        registered = 0
-        guard want > 0 else { return }
         if handler == nil {
             var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-            InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
-                DispatchQueue.main.async { MainActor.assumeIsolated { GlobalHotKey.activate() } }
+            InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+                var hk = EventHotKeyID()
+                GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+                                  MemoryLayout<EventHotKeyID>.size, nil, &hk)
+                let which = hk.id
+                DispatchQueue.main.async { MainActor.assumeIsolated { if which == 2 { QuickFind.toggle() } else { GlobalHotKey.activate() } } }
                 return noErr
             }, 1, &spec, nil, &handler)
         }
-        let id = EventHotKeyID(signature: OSType(0x50575348), id: 1) // 'PWSH'
-        var r: EventHotKeyRef?
-        if RegisterEventHotKey(UInt32(want & 0xffff), UInt32(want >> 16), id, GetApplicationEventTarget(), 0, &r) == noErr {
-            ref = r; registered = want
+        let want = ap.bool("HotKeyEnabled") ? ap.int("HotKey") : 0
+        if want != registered {
+            if let r = ref { UnregisterEventHotKey(r); ref = nil }
+            registered = 0
+            var r: EventHotKeyRef?
+            if want > 0, RegisterEventHotKey(UInt32(want & 0xffff), UInt32(want >> 16), EventHotKeyID(signature: OSType(0x50575348), id: 1),
+                                             GetApplicationEventTarget(), 0, &r) == noErr {
+                ref = r; registered = want
+            }
+        }
+        let quick = Self.quickFindEnabled ? Self.quickFindKey : 0
+        if quick != quickRegistered {
+            if let r = quickRef { UnregisterEventHotKey(r); quickRef = nil }
+            quickRegistered = 0
+            var r: EventHotKeyRef?
+            if quick > 0, RegisterEventHotKey(UInt32(quick & 0xffff), UInt32(quick >> 16), EventHotKeyID(signature: OSType(0x50575348), id: 2),
+                                              GetApplicationEventTarget(), 0, &r) == noErr {
+                quickRef = r; quickRegistered = quick
+            }
         }
     }
 
