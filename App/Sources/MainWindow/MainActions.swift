@@ -554,7 +554,18 @@ extension MainWindowController: NSMenuItemValidation, NSMenuDelegate, NSToolbarI
         }
     }
 
-    @objc func closeDatabase(_ sender: Any?) { window?.performClose(nil) }
+    @objc func closeDatabase(_ sender: Any?) { closeNow() }
+
+    /// Closes the database, including one opened in the background (its window isn't on
+    /// screen, so performClose would do nothing). Unsaved changes are asked about first.
+    func closeNow() {
+        guard let w = window else { return }
+        while let sheet = w.attachedSheet { w.endSheet(sheet); sheet.orderOut(nil) }
+        if w.isVisible { w.performClose(nil); return }
+        if session.isDirty || session.hasLockedUnsavedChanges { w.makeKeyAndOrderFront(nil) }
+        guard confirmClose() else { return }
+        w.close()
+    }
 
     @objc func lockDatabase(_ sender: Any?) {
         if session.isLocked { unlockPrompt() } else { session.lock() }

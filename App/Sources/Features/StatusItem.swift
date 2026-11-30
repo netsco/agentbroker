@@ -287,7 +287,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     @objc private func closeDatabase(_ sender: NSMenuItem) {
         guard let wc = sender.representedObject as? MainWindowController else { return }
         if wc.session.isDirty { front(wc) }
-        wc.window?.performClose(nil)
+        wc.closeNow()
     }
 
     @objc private func clearRecent(_ sender: NSMenuItem) {
