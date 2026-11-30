@@ -38,7 +38,7 @@ final class AutoFillManager {
 
     func publishIdentities(_ db: PasswordDatabase) {
         var identities: [any ASCredentialIdentity] = []
-        for e in db.entries {
+        for e in db.entries where AutoFillShared.fillable(e, in: db) {
             let src: Entry = { if case .shortcut = e.kind, let b = db.base(of: e) { return b }; return e }()
             guard let host = AutoFillShared.host(src.url) else { continue }
             let service = ASCredentialServiceIdentifier(identifier: host, type: .domain)

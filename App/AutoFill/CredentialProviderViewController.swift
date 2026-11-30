@@ -241,7 +241,8 @@ final class PickerModel: ObservableObject {
     var candidates: [Entry] {
         guard let db else { return [] }
         let matched = AutoFillShared.matches(db, serviceHosts: hosts)
-        let all = codeMode ? db.entries.filter { Self.totp(for: $0, in: db) != nil } : db.entries
+        let fillable = db.entries.filter { AutoFillShared.fillable($0, in: db) }
+        let all = codeMode ? fillable.filter { Self.totp(for: $0, in: db) != nil } : fillable
         let pool = search.isEmpty ? (matched.isEmpty ? all : matched.filter { all.contains($0) }) : all
         let q = search.lowercased()
         return pool.filter { e in q.isEmpty || e.title.lowercased().contains(q) || e.username.lowercased().contains(q) || e.url.lowercased().contains(q) }
@@ -258,7 +259,7 @@ final class PickerModel: ObservableObject {
     }
 
     func pick(_ e: Entry) {
-        guard let db else { return }
+        guard let db, AutoFillShared.fillable(e, in: db) else { return }
         if codeMode {
             guard let code = try? Self.totp(for: e, in: db)?.codeString(at: Date()) else {
                 error = NSLocalizedString("That entry has no valid one-time code.", comment: ""); return

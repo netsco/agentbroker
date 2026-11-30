@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ n: Notification) {
         AgentBridge.shared.stop()
+        MintedTokens.shared.revokeAllBlocking()
         if AppPrefs.shared.bool("ClearClipboardOnExit") { Clipboard.shared.clearIfOurs() }
         for wc in AppController.shared.windows { TreeDisplayStatus.store(from: wc); wc.session.close() }
     }

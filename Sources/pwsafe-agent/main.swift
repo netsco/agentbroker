@@ -54,11 +54,29 @@ func resolveProgram(_ cmd: [String], cwd: String?) -> [String] {
     return cmd
 }
 
+/// What's left in a pipe once the command has exited: up to EOF, but at most ~2 seconds, so a
+/// background process that inherited the pipe can't hold pwsafe-agent open.
+func drain(_ fd: Int32) -> Data {
+    _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+    var out = Data(), buf = [UInt8](repeating: 0, count: 65536)
+    let deadline = Date().addingTimeInterval(2)
+    while Date() < deadline {
+        let n = read(fd, &buf, buf.count)
+        if n > 0 { out.append(contentsOf: buf[0..<n]); continue }
+        if n == 0 { break }
+        if errno == EINTR { continue }
+        guard errno == EAGAIN else { break }
+        var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        _ = poll(&p, 1, Int32(max(1, deadline.timeIntervalSinceNow * 1000)))
+    }
+    return out
+}
+
 /// Runs `cmd` with secrets: `env` values as environment variables, and `files` values each
 /// through a pipe the child reads as `$NAME` = `/dev/fd/N` (never written to disk). Output is
 /// redacted for every value and, for file secrets, every substantial line of them.
 func runWithSecrets(_ cmd: [String], env secrets: [String: String], files: [String: String] = [:],
-                    cwd: String?, capture: Bool) throws -> RunResult {
+                    cwd: String?, capture: Bool, ownGroup: Bool = false, onExit: (() -> Void)? = nil) throws -> RunResult {
     var redact = secrets
     for (k, v) in files {
         redact[k] = v
@@ -108,15 +126,19 @@ func runWithSecrets(_ cmd: [String], env secrets: [String: String], files: [Stri
     defer { posix_spawnattr_destroy(&attr) }
     // Only the descriptors set up above reach the child.
     // Children get the default SIGPIPE (we ignore it ourselves).
-    var sigs = sigset_t(); sigemptyset(&sigs); sigaddset(&sigs, SIGPIPE)
+    var sigs = sigset_t(); sigemptyset(&sigs); sigaddset(&sigs, SIGPIPE); sigaddset(&sigs, SIGINT); sigaddset(&sigs, SIGTERM); sigaddset(&sigs, SIGHUP)
     posix_spawnattr_setsigdefault(&attr, &sigs)
-    posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF))
+    // With minted tokens, the command runs in its own process group so signals can be passed
+    // to everything it started (see forwardSignals).
+    if ownGroup { posix_spawnattr_setpgroup(&attr, 0) }
+    posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | (ownGroup ? POSIX_SPAWN_SETPGROUP : 0)))
 
     let argv: [UnsafeMutablePointer<CChar>?] = cmd.map { strdup($0) } + [nil]
     let envp: [UnsafeMutablePointer<CChar>?] = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
     defer { argv.forEach { free($0) }; envp.forEach { free($0) } }
     var pid: pid_t = 0
     let rc = posix_spawn(&pid, cmd[0], &fa, &attr, argv, envp)
+    if rc == 0 { runningChild = ownGroup ? -pid : pid }
     close(out.w); close(err.w)
     for p in filePipes { close(p.r) }
     guard rc == 0 else {
@@ -172,11 +194,15 @@ func runWithSecrets(_ cmd: [String], env secrets: [String: String], files: [Stri
     }
     var status: Int32 = 0
     while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
+    runningChild = 0
     childExited.set()
+    // The command has ended: release what it held (minted tokens) now, before waiting on
+    // output that something it left running in the background may keep open.
+    onExit?()
     feeders.wait()
     outH.readabilityHandler = nil
     errH.readabilityHandler = nil
-    let outRest = outH.readDataToEndOfFile(), errRest = errH.readDataToEndOfFile()
+    let outRest = drain(out.r), errRest = drain(err.r)
     lock.lock(); defer { lock.unlock() }
     var outData = outB.data, errData = errB.data
     if capture {
@@ -195,12 +221,34 @@ func runWithSecrets(_ cmd: [String], env secrets: [String: String], files: [Stri
 /// `--db NAME` (CLI) / `database` (MCP): which open database to use.
 nonisolated(unsafe) var selectedDatabase: String? = nil
 
-func requestSecrets(_ refs: [String: AgentProtocol.SecretRef], mode: AgentProtocol.Mode, reason: String?, command: [String]?, client: String,
+func requestSecrets(_ refs: [String: AgentProtocol.SecretRef], tokens: [String: TokenSpec] = [:], mode: AgentProtocol.Mode, reason: String?,
+                    command: [String]?, client: String,
                     cwd: String? = FileManager.default.currentDirectoryPath, database: String? = selectedDatabase) -> AgentProtocol.Response {
-    var req = AgentProtocol.Request(op: .secrets, mode: mode, refs: refs, reason: reason, command: command, client: client,
+    var req = AgentProtocol.Request(op: .secrets, mode: mode, refs: refs.isEmpty ? nil : refs, reason: reason, command: command, client: client,
                                     cwd: mode == .inject ? cwd : nil, database: database)
+    if !tokens.isEmpty { req.tokens = tokens }
     if mode == .inject { req.env = ["PATH": ProcessInfo.processInfo.environment["PATH"] ?? ""] }
     return Bridge.send(req)
+}
+
+/// Minted tokens are revoked as soon as the command has finished.
+func revokeTokens(_ handle: String?) {
+    guard let handle else { return }
+    var req = AgentProtocol.Request(op: .revokeTokens, client: "pwsafe-agent")
+    req.handle = handle
+    _ = Bridge.send(req)
+}
+
+/// The command being run (for forwarding signals): its pid, or minus its process group.
+nonisolated(unsafe) var runningChild: pid_t = 0
+
+/// While a command holding minted tokens runs, Ctrl-C / termination are passed on to the
+/// command, and pwsafe-agent waits for it to end before revoking the tokens. (If pwsafe-agent
+/// is killed outright, the app revokes them when it sees the process exit.)
+func forwardSignals() {
+    for s in [SIGINT, SIGTERM, SIGHUP] {
+        signal(s) { sig in let c = runningChild; if c != 0 { kill(c, sig) } }
+    }
 }
 
 // MARK: - CLI
@@ -219,9 +267,13 @@ func usage() -> Never {
     eprint("""
     usage:
       pwsafe-agent [--db NAME] list
-      pwsafe-agent [--db NAME] exec [--reason TEXT] [--env NAME=SERVICE[:FIELD]] ... [--file NAME=SERVICE[:FIELD]] ... -- COMMAND [ARGS...]
-          --env   puts the secret in $NAME
-          --file  passes it through a pipe; $NAME is a path (/dev/fd/N) the command reads it from
+      pwsafe-agent [--db NAME] exec [--reason TEXT] [--env NAME=SERVICE[:FIELD]] ... [--file NAME=SERVICE[:FIELD]] ...
+                   [--token NAME=SOURCE [--perm P]... [--resource R]... [--ttl MINUTES]] ... -- COMMAND [ARGS...]
+          --env    puts the secret in $NAME
+          --file   passes it through a pipe; $NAME is a path (/dev/fd/N) the command reads it from
+          --token  puts a new short-lived token made from token source SOURCE in $NAME, revoked
+                   when COMMAND finishes; --perm / --resource / --ttl narrow the token before it
+          Everything in one exec is approved together, in one prompt.
       pwsafe-agent get [--reason TEXT] SERVICE[:FIELD]
       pwsafe-agent mcp
     """)
@@ -246,6 +298,8 @@ func cliMain() -> Never {
         exit(0)
     case "exec":
         var reason: String?, refs: [String: AgentProtocol.SecretRef] = [:], fileNames: Set<String> = []
+        var tokens: [String: TokenSpec] = [:], lastToken: String?
+        func list(_ s: String) -> [String] { s.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
         var i = 0
         while i < args.count, args[i] != "--" {
             switch args[i] {
@@ -257,18 +311,38 @@ func cliMain() -> Never {
                 guard isValidEnvName(name), refs[name] == nil else { eprint("pwsafe-agent: bad or repeated name \(name)"); exit(64) }
                 refs[name] = AgentProtocol.SecretRef(parsing: String(args[i][args[i].index(after: eq)...]))
                 if isFile { fileNames.insert(name) }
+            case "--token":
+                i += 1; guard i < args.count, let eq = args[i].firstIndex(of: "=") else { usage() }
+                let name = String(args[i][..<eq])
+                guard isValidEnvName(name), refs[name] == nil, tokens[name] == nil else { eprint("pwsafe-agent: bad or repeated name \(name)"); exit(64) }
+                tokens[name] = TokenSpec(service: String(args[i][args[i].index(after: eq)...]))
+                lastToken = name
+            case "--perm", "--resource", "--ttl":
+                let opt = args[i]
+                i += 1; guard i < args.count, let t = lastToken else { eprint("pwsafe-agent: \(opt) goes after --token"); exit(64) }
+                switch opt {
+                case "--perm": tokens[t]!.permissions = (tokens[t]!.permissions ?? []) + list(args[i])
+                case "--resource": tokens[t]!.resources = (tokens[t]!.resources ?? []) + list(args[i])
+                default:
+                    guard let m = Int(args[i]), m > 0 else { eprint("pwsafe-agent: --ttl takes minutes"); exit(64) }
+                    tokens[t]!.ttlMinutes = m
+                }
             default: usage()
             }
             i += 1
         }
-        guard i < args.count, !refs.isEmpty else { usage() }
+        guard i < args.count, !(refs.isEmpty && tokens.isEmpty) else { usage() }
         let command = resolveProgram(Array(args[(i + 1)...]), cwd: nil)
         guard !command.isEmpty, command[0].hasPrefix("/") else { eprint("pwsafe-agent: program not found"); exit(127) }
-        let r = requestSecrets(refs, mode: .inject, reason: reason, command: command, client: clientName())
+        let r = requestSecrets(refs, tokens: tokens, mode: .inject, reason: reason, command: command, client: clientName())
         guard r.status == .ok, let values = r.values else { eprint("pwsafe-agent: \(r.message ?? r.status.rawValue)"); exit(77) }
+        if r.handle != nil { forwardSignals() }
         let (envValues, fileValues) = split(values, files: fileNames)
-        do { let res = try runWithSecrets(command, env: envValues, files: fileValues, cwd: nil, capture: false); exit(res.status) }
-        catch { eprint("pwsafe-agent: \(error.localizedDescription)"); exit(126) }
+        do {
+            let res = try runWithSecrets(command, env: envValues, files: fileValues, cwd: nil, capture: false,
+                                         ownGroup: r.handle != nil, onExit: { revokeTokens(r.handle) })
+            exit(res.status)
+        } catch { revokeTokens(r.handle); eprint("pwsafe-agent: \(error.localizedDescription)"); exit(126) }
     case "get":
         var reason: String?, ref: AgentProtocol.SecretRef?
         var i = 0
@@ -323,6 +397,14 @@ final class MCPServer {
                                     "description": "Environment variable name → \"service\" or \"service:field\". service is an entry title, Group.Title, or a host such as github.com; field is password (default), username, totp, url, email, notes or a custom field name."],
                             "files": ["type": "object", "additionalProperties": ["type": "string"],
                                       "description": "For programs that want a secret in a file (keys, .env, config): variable name → \"service[:field]\". The secret is passed through a pipe, never written to disk; $NAME holds the path to read it from (/dev/fd/N). Use instead of writing secrets to temporary files."],
+                            "tokens": ["type": "object",
+                                       "additionalProperties": ["type": "object",
+                                                                "properties": ["source": ["type": "string"],
+                                                                               "permissions": ["type": "array", "items": ["type": "string"]],
+                                                                               "resources": ["type": "array", "items": ["type": "string"]],
+                                                                               "ttl_minutes": ["type": "integer"]] as [String: Any],
+                                                                "required": ["source"]] as [String: Any],
+                                       "description": "Short-lived tokens made from token sources (list_services shows them with fields token:PROVIDER): variable name → {source, permissions, resources, ttl_minutes}. Each token is new, limited to what you ask for, and revoked when the command finishes; the stored credential is never used directly. Examples: {\"CLOUDFLARE_API_TOKEN\": {\"source\": \"Cloudflare\", \"permissions\": [\"DNS Write\"], \"resources\": [\"example.com\"], \"ttl_minutes\": 10}}, {\"GH_TOKEN\": {\"source\": \"GitHub App\", \"permissions\": [\"contents:read\"], \"resources\": [\"owner/repo\"]}}, {\"LINODE_CLI_TOKEN\": {\"source\": \"Linode\", \"permissions\": [\"linodes:read_only\"]}}. Ask for everything the command needs in one call: it is approved together."],
                             "reason": ["type": "string", "description": "Why you need these secrets; shown to the user."],
                             "cwd": ["type": "string", "description": "Working directory (optional)."],
                             "database": ["type": "string", "description": "Which open database to use (its name or file name). Optional when only one is open or the user chose a default."],
@@ -372,22 +454,49 @@ final class MCPServer {
             return text(lines.isEmpty ? "No entries are available to agents. Ask the user to allow agent access for the entries you need (in Password Safe: select the entry › Allow AI Agent Access)." : lines.joined(separator: "\n"))
         case "run_with_secrets":
             let env = a["env"] as? [String: String] ?? [:], files = a["files"] as? [String: String] ?? [:]
-            guard let rawCommand = a["command"] as? [String], !rawCommand.isEmpty, !(env.isEmpty && files.isEmpty) else {
-                return text("command (array) and env or files (object) are required", error: true)
+            var tokens: [String: TokenSpec] = [:]
+            if a["tokens"] != nil && !(a["tokens"] is [String: Any]) { return text("tokens must be an object", error: true) }
+            for (k, v) in a["tokens"] as? [String: Any] ?? [:] {
+                // Every narrowing argument must parse: a malformed one must never fall back to
+                // the broader default.
+                guard let o = v as? [String: Any], let src = o["source"] as? String else { return text("tokens.\(k) needs a source", error: true) }
+                if let bad = o.keys.first(where: { !["source", "permissions", "resources", "ttl_minutes"].contains($0) }) {
+                    return text("tokens.\(k): unknown property \(bad)", error: true)
+                }
+                func strings(_ key: String) -> [String]?? {
+                    guard let x = o[key] else { return .some(nil) }
+                    return (x as? [String]).map { .some($0) } ?? nil
+                }
+                guard let perms = strings("permissions") else { return text("tokens.\(k).permissions must be an array of strings", error: true) }
+                guard let res = strings("resources") else { return text("tokens.\(k).resources must be an array of strings", error: true) }
+                var ttl: Int?
+                if let t = o["ttl_minutes"] {
+                    guard let n = t as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue == Double(n.intValue), n.intValue > 0 else {
+                        return text("tokens.\(k).ttl_minutes must be a positive whole number", error: true)
+                    }
+                    ttl = n.intValue
+                }
+                tokens[k] = TokenSpec(service: src, permissions: perms, resources: res, ttlMinutes: ttl)
             }
-            guard Set(env.keys).isDisjoint(with: files.keys), (Array(env.keys) + Array(files.keys)).allSatisfy(isValidEnvName) else {
-                return text("env and files need distinct, valid variable names", error: true)
+            guard let rawCommand = a["command"] as? [String], !rawCommand.isEmpty, !(env.isEmpty && files.isEmpty && tokens.isEmpty) else {
+                return text("command (array) and env, files or tokens (object) are required", error: true)
+            }
+            let names = Array(env.keys) + Array(files.keys) + Array(tokens.keys)
+            guard Set(names).count == names.count, names.allSatisfy(isValidEnvName) else {
+                return text("env, files and tokens need distinct, valid variable names", error: true)
             }
             let command = resolveProgram(rawCommand, cwd: a["cwd"] as? String)
             guard command[0].hasPrefix("/") else { return text("Program not found: \(rawCommand[0])", error: true) }
             let refs = env.merging(files) { a, _ in a }.mapValues(AgentProtocol.SecretRef.init(parsing:))
             let cwd = (a["cwd"] as? String) ?? FileManager.default.currentDirectoryPath
-            let r = requestSecrets(refs, mode: .inject, reason: a["reason"] as? String, command: command, client: client, cwd: cwd,
+            let r = requestSecrets(refs, tokens: tokens, mode: .inject, reason: a["reason"] as? String, command: command, client: client, cwd: cwd,
                                    database: a["database"] as? String)
             guard r.status == .ok, let values = r.values else { return text("Not authorised: \(r.message ?? r.status.rawValue)", error: true) }
+            defer { revokeTokens(r.handle) }
             do {
                 let (envValues, fileValues) = split(values, files: Set(files.keys))
-                let res = try runWithSecrets(command, env: envValues, files: fileValues, cwd: cwd, capture: true)
+                let res = try runWithSecrets(command, env: envValues, files: fileValues, cwd: cwd, capture: true,
+                                             onExit: { revokeTokens(r.handle) })
                 var out = "exit status: \(res.status)\n"
                 if !res.stdout.isEmpty { out += "stdout:\n\(res.stdout.prefix(100_000))\n" }
                 if !res.stderr.isEmpty { out += "stderr:\n\(res.stderr.prefix(20_000))\n" }

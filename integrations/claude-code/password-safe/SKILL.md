@@ -39,6 +39,22 @@ they are the same three operations.
 
    A pipe can be read once, from the start; a program that must re-read or seek the file
    needs the user's guidance instead.
+
+   **When `list` shows a token source** (fields `token:cloudflare`, `token:linode`,
+   `token:github-app`, `token:oauth2`), ask for a new short-lived token instead of a secret.
+   Ask for only the permissions, resources and minutes the command needs: the user sees them
+   in the prompt, and the token is revoked when the command finishes.
+
+       pwsafe-agent exec --reason "<why>" \
+         --token CLOUDFLARE_API_TOKEN=Cloudflare --perm "DNS Write" --resource example.com --ttl 10 \
+         -- wrangler deploy
+
+   Permissions are Cloudflare permission names, Linode scopes (`linodes:read_only`) or GitHub
+   `name:level` (`contents:read`, resources as `owner/repo`). The CLIs read
+   `CLOUDFLARE_API_TOKEN`, `LINODE_CLI_TOKEN` and `GH_TOKEN`.
+
+   **Ask for everything a command needs in one exec** (several `--env`, `--file` and
+   `--token`): it is approved in one prompt instead of one prompt each.
 3. **Reveal only as a last resort.** `pwsafe-agent get --reason "…" service[:field]` puts the
    value in your context; it needs a separate, stronger approval. Use it only when the user
    asks to see the value or no command can consume it, and say why in the reason.

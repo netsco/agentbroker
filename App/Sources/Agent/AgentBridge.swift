@@ -15,6 +15,7 @@ final class AgentBridge {
     private var source: DispatchSourceRead?
     private let ioQueue = DispatchQueue(label: "pwsafe.agent.io", attributes: .concurrent)
     var pendingCreate: PendingCreate?
+    var pendingMint: PendingMint?
     /// Entries whose login was just filled after approval (for the follow-on one-time code).
     var recentFills: [UUID: Date] = [:]
 
@@ -156,6 +157,8 @@ final class AgentBridge {
         switch req.op {
         case .hello:
             return .init(status: .ok, message: "Password Safe agent bridge v\(AgentProtocol.version)")
+        case .revokeTokens:
+            return .init(status: .error, message: "unreachable")
         case .autofillList, .autofill, .autofillSearch, .autofillCreate, .autofillCode:
             return .init(status: .error, message: "unreachable")
         case .list:
@@ -167,6 +170,11 @@ final class AgentBridge {
             logRecord(.init(event: "list", peer: peer, req: req, decision: "allowed"))
             return .init(status: .ok, services: allowed.map { e in
                 let r = s.db.base(of: e).flatMap { b -> Entry? in if case .shortcut = e.kind { b } else { nil } } ?? e
+                if let p = TokenSource.provider(of: r) {
+                    var info = AgentProtocol.ServiceInfo(name: e.title, group: e.group, url: r.url, username: "", fields: ["token:" + p.rawValue])
+                    info.database = s.displayName
+                    return info
+                }
                 var fields = ["password"]
                 if !r.username.isEmpty { fields.append("username") }
                 if TOTPSupport.parameters(for: e, in: s.db) != nil { fields.append("totp") }
@@ -176,7 +184,9 @@ final class AgentBridge {
                 return info
             })
         case .secrets:
-            guard let refs = req.refs, !refs.isEmpty, refs.count <= 20 else { return .init(status: .error, message: "No secrets requested.") }
+            let refs = req.refs ?? [:], tokenSpecs = req.tokens ?? [:]
+            guard !refs.isEmpty || !tokenSpecs.isEmpty, refs.count + tokenSpecs.count <= 20 else { return .init(status: .error, message: "No secrets requested.") }
+            guard Set(refs.keys).isDisjoint(with: tokenSpecs.keys) else { return .init(status: .error, message: "A variable is named twice.") }
             // AutoFill has its own, signature-checked operations; it can't be claimed here.
             guard req.mode != .autofill else {
                 logRecord(.init(event: "request", peer: peer, req: req, decision: "rejected", detail: "autofill mode on a secrets request"))
@@ -195,7 +205,39 @@ final class AgentBridge {
                     logRecord(.init(event: "request", peer: peer, req: req, decision: "not-found", detail: why))
                     return .init(status: .notFound, message: why)
                 }
+                // A token source's stored credential is never handed out, only tokens made from it.
+                // Aliases share the base's password, shortcuts all of it: check both.
+                if TokenSource.isTokenSource(c[0]) || s.db.base(of: c[0]).map(TokenSource.isTokenSource) == true {
+                    logRecord(.init(event: "request", peer: peer, req: req, decision: "rejected", entries: [c[0].title], detail: "token source requested as a secret"))
+                    return .init(status: .denied, message: "\"\(c[0].title)\" is a token source: ask for a token from it (pwsafe-agent exec --token), not its stored credential.")
+                }
                 resolved.append((name, ref, c[0]))
+            }
+            // Tokens: only for our own pwsafe-agent running a command (inject), never revealed.
+            var tokens: [(name: String, entry: Entry, token: ResolvedToken, fingerprint: String)] = []
+            if !tokenSpecs.isEmpty {
+                guard mode == .inject else {
+                    logRecord(.init(event: "request", peer: peer, req: req, decision: "rejected", detail: "token requested outside inject"))
+                    return .init(status: .denied, message: "Tokens are only given to a command run by pwsafe-agent exec.")
+                }
+                for (name, spec) in tokenSpecs.sorted(by: { $0.key < $1.key }) {
+                    let c = AgentMatcher.candidates(spec.service, in: allowed).filter { e in
+                        TokenSource.isTokenSource(s.db.base(of: e).flatMap { b -> Entry? in if case .shortcut = e.kind { b } else { nil } } ?? e)
+                    }
+                    guard c.count == 1 else {
+                        let why = c.isEmpty ? "No token source available to agents matches \"\(spec.service)\"." : "\"\(spec.service)\" matches \(c.count) token sources; use Group.Title."
+                        logRecord(.init(event: "request", peer: peer, req: req, decision: "not-found", detail: why))
+                        return .init(status: .notFound, message: why)
+                    }
+                    let src = s.db.base(of: c[0]).flatMap { b -> Entry? in if case .shortcut = c[0].kind { b } else { nil } } ?? c[0]
+                    do {
+                        let source = try TokenSource(entry: src, password: s.db.resolvedPassword(c[0]))
+                        tokens.append((name, c[0], try source.resolve(spec), source.fingerprint))
+                    } catch {
+                        logRecord(.init(event: "request", peer: peer, req: req, decision: "invalid", entries: [c[0].title], detail: error.localizedDescription))
+                        return .init(status: .error, message: error.localizedDescription)
+                    }
+                }
             }
             // A grant covers exactly: requesting process chain, command, working directory,
             // and each variable name → entry/field.
@@ -208,9 +250,11 @@ final class AgentBridge {
                                            command: req.command ?? [],
                                            items: resolved.map { "\($0.name)=\($0.entry.uuid.uuidString):\($0.ref.field)" }.sorted())
             var how = "grant"
-            if !(mode == .inject && AgentGrants.shared.isGranted(grantKey)) {
-                guard let decision = AgentAuthorization.ask(request: req, mode: mode, peer: peer,
-                                                            items: resolved.map { ($0.name, $0.ref.field, $0.entry) }, session: s) else {
+            // Minting always needs the user: grants never cover tokens.
+            if !(mode == .inject && tokens.isEmpty && AgentGrants.shared.isGranted(grantKey)) {
+                let items = resolved.map { ($0.name, $0.ref.field, $0.entry) }
+                    + tokens.map { ($0.name, Self.tokenItemPrefix + $0.token.summary, $0.entry) }
+                guard let decision = AgentAuthorization.ask(request: req, mode: mode, peer: peer, items: items, session: s) else {
                     logRecord(.init(event: "request", peer: peer, req: req, decision: "denied", entries: resolved.map { $0.entry.title }))
                     return .init(status: .denied, message: "The user denied the request.")
                 }
@@ -220,13 +264,19 @@ final class AgentBridge {
                     logRecord(.init(event: "request", peer: peer, req: req, decision: "locked", detail: "locked during approval"))
                     return .init(status: .locked, message: "The database was locked.")
                 }
-                if let minutes = decision.grantMinutes, mode == .inject { AgentGrants.shared.grant(grantKey, minutes: minutes) }
+                if let minutes = decision.grantMinutes, mode == .inject, tokens.isEmpty { AgentGrants.shared.grant(grantKey, minutes: minutes) }
             }
             guard !s.isLocked, s.lockGeneration == generation else { return .init(status: .locked, message: "The database was locked.") }
             var values: [String: String] = [:]
             for r0 in resolved {
                 // Re-read the entry from the live database (never use values captured before the prompt).
                 guard let fresh = s.entry(r0.entry.uuid) else { return .init(status: .notFound, message: "The entry no longer exists.") }
+                // Re-check on the live entry: it (or an alias's base) may have become a token
+                // source, or lost agent access, while the prompt was open.
+                guard AutoFillShared.fillable(fresh, in: s.db), AgentAccess.isAllowed(fresh.uuid, in: s) else {
+                    logRecord(.init(event: "request", peer: peer, req: req, decision: "rejected", entries: [fresh.title], detail: "entry changed during approval"))
+                    return .init(status: .denied, message: "\"\(fresh.title)\" changed while the request was open.")
+                }
                 let r = (name: r0.name, ref: r0.ref, entry: fresh)
                 let src = s.db.base(of: r.entry).flatMap { b -> Entry? in if case .shortcut = r.entry.kind { b } else { nil } } ?? r.entry
                 let value: String?
@@ -242,8 +292,30 @@ final class AgentBridge {
                 values[r.name] = v
                 s.noteAccess(r.entry.uuid)
             }
-            logRecord(.init(event: "request", peer: peer, req: req, decision: "approved", method: how, entries: resolved.map { $0.entry.title }))
-            return .init(status: .ok, values: values)
+            logRecord(.init(event: "request", peer: peer, req: req, decision: "approved", method: how,
+                            entries: resolved.map { $0.entry.title } + tokens.map { $0.entry.title }))
+            guard !tokens.isEmpty else { return .init(status: .ok, values: values) }
+            // Mint after approval, from the live entries (never values captured before the prompt).
+            var jobs: [PendingMint.Job] = []
+            for t in tokens {
+                guard let fresh = s.entry(t.entry.uuid) else { return .init(status: .notFound, message: "The entry no longer exists.") }
+                let src = s.db.base(of: fresh).flatMap { b -> Entry? in if case .shortcut = fresh.kind { b } else { nil } } ?? fresh
+                guard AgentAccess.isAllowed(fresh.uuid, in: s), TokenSource.isTokenSource(src) else {
+                    return .init(status: .denied, message: "\"\(fresh.title)\" changed while the request was open.")
+                }
+                do {
+                    let source = try TokenSource(entry: src, password: s.db.resolvedPassword(fresh))
+                    // Bound to exactly what was approved: same configuration and credential.
+                    guard source.fingerprint == t.fingerprint else {
+                        return .init(status: .error, message: "\"\(fresh.title)\" changed while the request was open. Try again.")
+                    }
+                    jobs.append(.init(name: t.name, entry: fresh.title, source: source, token: t.token))
+                } catch { return .init(status: .error, message: error.localizedDescription) }
+                s.noteAccess(fresh.uuid)
+            }
+            let label = Self.tokenLabel(reason: req.reason, command: req.command, minutes: tokens.map(\.token.ttlMinutes).max() ?? 15)
+            pendingMint = PendingMint(values: values, jobs: jobs, label: label, session: s, peer: peer, request: req)
+            return .init(status: .ok, message: Self.pendingMintMarker)
         }
     }
 }
@@ -394,7 +466,18 @@ extension AgentBridge {
     /// Handles a request and replies when done. Everything answers at once except
     /// "new login", which opens the Add Entry window and answers when it closes.
     func handle(_ req: AgentProtocol.Request, peer: PeerInfo, reply: @escaping @MainActor (AgentProtocol.Response) -> Void) {
+        if req.op == .revokeTokens {
+            // Only our own pwsafe-agent, and only with the handle it was given.
+            guard peer.isBundledAgentHelper, let h = req.handle else { reply(.init(status: .denied, message: "Not allowed.")); return }
+            MintedTokens.shared.revoke(handle: h, why: "command finished") { reply(.init(status: .ok)) }
+            return
+        }
         let resp = handle(req, peer: peer)
+        if resp.message == Self.pendingMintMarker, let m = pendingMint {
+            pendingMint = nil
+            runMint(m, reply: reply)
+            return
+        }
         guard resp.message == Self.pendingCreateMarker, let p = pendingCreate else { reply(resp); return }
         pendingCreate = nil
         runCreate(p, reply: reply)
@@ -533,7 +616,7 @@ extension AgentBridge {
             guard q.count >= 2 else { return .init(status: .ok, services: []) }
             var hits: [AgentProtocol.ServiceInfo] = []
             for s in sessions {
-                hits += s.db.entries.map { info(s, $0) }
+                hits += s.db.entries.filter { AutoFillShared.fillable($0, in: s.db) }.map { info(s, $0) }
                     .filter { [$0.name, $0.group, $0.username, $0.url].contains { $0.lowercased().contains(q) } }
                     .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
             }
@@ -569,7 +652,8 @@ extension AgentBridge {
             // minutes), no second prompt; otherwise the same approval as a fill.
             guard let id = req.entryID.flatMap(UUID.init(uuidString:)) else { return .init(status: .notFound, message: "No such entry.") }
             let found = sessions.filter { s in s.entry(id) != nil && (req.database == nil || Self.key(s) == req.database) }
-            guard let s = found.first, let e = s.entry(id), let params = TOTPSupport.parameters(for: e, in: s.db) else {
+            guard let s = found.first, let e = s.entry(id), AutoFillShared.fillable(e, in: s.db),
+                  let params = TOTPSupport.parameters(for: e, in: s.db) else {
                 return .init(status: .notFound, message: "That entry has no one-time code.")
             }
             rec.database = s.displayName
@@ -619,6 +703,10 @@ extension AgentBridge {
             guard !s.isLocked, s.lockGeneration == generation, let e = s.entry(id) else {
                 rec.decision = "locked"; rec.entries = [title]; AgentAudit.shared.record(rec)
                 return .init(status: .locked, message: "locked")
+            }
+            guard AutoFillShared.fillable(e, in: s.db) else {
+                rec.decision = "rejected"; rec.entries = [title]; rec.detail = "token source"; AgentAudit.shared.record(rec)
+                return .init(status: .denied, message: "That entry is a token source and can't be filled.")
             }
             let r = resolved(s, e)
             s.noteAccess(e.uuid)

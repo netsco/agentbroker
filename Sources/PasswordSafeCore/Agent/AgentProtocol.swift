@@ -45,7 +45,7 @@ public enum AgentProtocol {
     }
 
     public struct Request: Codable, Sendable {
-        public enum Op: String, Codable, Sendable { case hello, list, secrets, autofillList, autofill, autofillSearch, autofillCreate, autofillCode }
+        public enum Op: String, Codable, Sendable { case hello, list, secrets, revokeTokens, autofillList, autofill, autofillSearch, autofillCreate, autofillCode }
         public var v = AgentProtocol.version
         public var op: Op
         public var mode: Mode?
@@ -72,6 +72,11 @@ public enum AgentProtocol {
         public var username: String?
         /// Browser extension: the page's full origin (scheme, host, port) as the browser reported it.
         public var origin: String?
+        /// Short-lived tokens to mint from token-source entries, by variable name (approved
+        /// together with `refs` in one prompt; inject only).
+        public var tokens: [String: TokenSpec]?
+        /// revokeTokens: the handle a secrets reply gave.
+        public var handle: String?
 
         public init(op: Op, mode: Mode? = nil, refs: [String: SecretRef]? = nil, reason: String? = nil, command: [String]? = nil,
                     client: String? = nil, hosts: [String]? = nil, entryID: String? = nil, cwd: String? = nil, database: String? = nil,
@@ -102,6 +107,8 @@ public enum AgentProtocol {
         public var message: String?
         public var values: [String: String]?
         public var services: [ServiceInfo]?
+        /// Minted tokens: pass back in a revokeTokens request when the command has finished.
+        public var handle: String?
         public init(status: Status, message: String? = nil, values: [String: String]? = nil, services: [ServiceInfo]? = nil) {
             self.status = status; self.message = message; self.values = values; self.services = services
         }

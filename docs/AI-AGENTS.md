@@ -31,6 +31,49 @@ References are `service[:field]`: service = entry title, `Group.Title`, or a hos
 (`github.com`, also matching subdomains); field = password (default), username,
 totp, url, email, notes, `field=<custom field name>`.
 
+## Token sources: short-lived tokens instead of stored credentials
+A token-source entry holds a credential that can create tokens. Agents never get it; each
+approved request gets a **new token** limited to what it asked for, which is **revoked when
+its command finishes** (also when the database locks and at quit; its expiry is the backstop).
+
+Create one from Manage › AI Agents… › **New Token Source** (it opens Add Entry, filled in,
+and allows the entry for agents). Configuration is in custom fields, so the file still opens
+in Password Safe on Windows:
+
+| Field | Meaning |
+|---|---|
+| Token Source | `cloudflare`, `linode`, `github-app` or `oauth2` |
+| Allowed Permissions | what a request may ask for (comma separated); a request can only narrow it |
+| Default Permissions | used when a request names none (else Allowed Permissions) |
+| Allowed Resources | zones / repositories a request may name; Cloudflare zones as `example.com=ZONE_ID` |
+| Max Lifetime | minutes (default 60; requests default to 15) |
+| Account ID | Cloudflare: account-owned tokens and account-wide resources |
+| App ID, Installation ID or Owner, Private Key | GitHub App (tokens last one hour) |
+| Token URL, Client ID, Revoke URL | OAuth 2 client credentials (`https` only) |
+
+The credential is the entry's password (GitHub App: the Private Key field).
+
+| Provider | Stored credential | Minted token |
+|---|---|---|
+| Cloudflare | API token from the "Create additional tokens" template (or Account API Tokens Edit with Account ID) | API token with chosen permissions, zones and expiry; deleted afterwards |
+| Linode | personal access token with Account read/write | personal access token with chosen scopes and expiry; deleted afterwards |
+| GitHub App | the app's private key | installation token for chosen repositories and permissions (1 hour); revoked afterwards |
+| OAuth 2 | client ID and secret | access token for chosen scopes; revoked if a Revoke URL is set |
+
+Hetzner Cloud has no API for creating tokens; keep its token as an ordinary entry and inject it.
+
+    pwsafe-agent exec --reason "update DNS" \
+      --token CLOUDFLARE_API_TOKEN=Cloudflare --perm "DNS Write" --resource example.com --ttl 10 \
+      --env HCLOUD_TOKEN=Hetzner -- ./deploy.sh
+
+Everything in one `exec` (or one `run_with_secrets` call: its `tokens` argument) is approved
+in **one prompt**, which lists each secret and each token's provider, permissions, resources
+and lifetime. Rules:
+- A token source can't be requested as a secret (`get`, `--env`): only tokens from it.
+- Tokens are only for commands run by the bundled pwsafe-agent (inject), never revealed.
+- Grants never cover a request with tokens: each one needs your approval.
+- The log records each mint and revocation with the provider's token id, never the value.
+
 ## Security model
 - **Inject by default**: secrets go into the child process's environment; the agent
   sees the output with every secret value replaced by `[REDACTED:NAME]`.

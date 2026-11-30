@@ -81,10 +81,17 @@ nonisolated enum AutoFillShared {
 
     /// Entries whose URL host matches the requested domain or one of its parents
     /// (login.example.com matches an entry for example.com, and vice versa).
+    /// Token sources (and aliases/shortcuts of them) are never filled: their credential is only
+    /// used to make tokens.
+    static func fillable(_ e: Entry, in db: PasswordDatabase) -> Bool {
+        !TokenSource.isTokenSource(e) && !(db.base(of: e).map(TokenSource.isTokenSource) ?? false)
+    }
+
     static func matches(_ db: PasswordDatabase, serviceHosts: [String]) -> [Entry] {
         let want = serviceHosts.map { $0.lowercased() }
         func related(_ a: String, _ b: String) -> Bool { a == b || a.hasSuffix("." + b) || b.hasSuffix("." + a) }
         return db.entries.filter { e in
+            guard fillable(e, in: db) else { return false }
             let base = db.base(of: e).map { b -> Entry in if case .shortcut = e.kind { b } else { e } } ?? e
             guard let h = host(base.url) else { return false }
             return want.contains { related($0, h) }

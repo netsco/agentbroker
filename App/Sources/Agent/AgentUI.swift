@@ -34,7 +34,7 @@ enum AgentAuthorization {
         var result: (approved: Bool, grant: Int?) = (false, nil)
         let view = AgentRequestView(request: request, mode: mode, peer: peer,
                                     items: items.map { ($0.name, $0.field, $0.entry.group.isEmpty ? $0.entry.title : $0.entry.group + " › " + $0.entry.title) },
-                                    grantsAllowed: AgentGrants.shared.allowed && mode == .inject,
+                                    grantsAllowed: AgentGrants.shared.allowed && mode == .inject && !items.contains { $0.field.hasPrefix(AgentBridge.tokenItemPrefix) },
                                     database: session.displayName + (session.url.map { " (\($0.lastPathComponent))" } ?? "")) { approved, grant in
             result = (approved, grant); NSApp.stopModal()
         }
@@ -131,7 +131,12 @@ struct AgentRequestView: View {
                             row(L("Website"), it.name)
                             row(L("Entry"), "\(it.field) of \(it.entry)")
                         } else {
-                            row(mode == .inject ? "$\(it.name)" : L("Secret"), "\(it.field) of \(it.entry)")
+                            if it.field.hasPrefix(AgentBridge.tokenItemPrefix) {
+                                // A short-lived token minted from a token-source entry.
+                                row("$\(it.name)", String(format: L("new %@, made from %@"), String(it.field.dropFirst(AgentBridge.tokenItemPrefix.count)), it.entry))
+                            } else {
+                                row(mode == .inject ? "$\(it.name)" : L("Secret"), "\(it.field) of \(it.entry)")
+                            }
                         }
                     }
                     if let c = request.command, !c.isEmpty {
@@ -295,7 +300,7 @@ private struct AgentSettingsTab: View {
                 Toggle(L("Offer a 15-minute grant for an exact repeated command (inject only, cleared on lock)"), isOn: $grantsOn)
                     .onChange(of: grantsOn) { AppPrefs.shared.set("AgentGrantsEnabled", grantsOn); if !grantsOn { AgentGrants.shared.revokeAll() } }
             }
-            Section(L("Entries agents may request")) {
+            Section {
                 let rows = AppController.shared.windows.map(\.session).filter { !$0.isLocked }
                     .flatMap { s in AgentAccess.allowedEntries(in: s).map { (s, $0) } }
                 if rows.isEmpty {
@@ -320,6 +325,19 @@ private struct AgentSettingsTab: View {
                     }
                 }
             }
+            header: {
+                HStack {
+                    Text(L("Entries agents may request"))
+                    Spacer()
+                    Menu(L("New Token Source")) {
+                        ForEach(TokenProvider.allCases, id: \.self) { p in
+                            Button(p.displayName + "…") { newTokenSource(p) }
+                        }
+                    }
+                    .fixedSize()
+                    .help(L("An entry whose credential is never handed out: agents get new short-lived tokens made from it, revoked when their command finishes."))
+                }
+            }
             .id(refresh)
             // Follow databases being locked, unlocked, opened and closed.
             .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in refresh += 1 }
@@ -337,6 +355,17 @@ private struct AgentSettingsTab: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    /// In the default database for agents if it's open, else the frontmost unlocked one.
+    private func newTokenSource(_ p: TokenProvider) {
+        let wins = AppController.shared.windows.filter { !$0.session.isLocked && !$0.session.isReadOnly }
+        let wc = wins.first { $0.session.url?.path == AgentBridge.defaultDatabasePath }
+            ?? wins.first { $0.window?.isMainWindow == true } ?? wins.first
+        guard let wc else { Alerts.error(L("Open and unlock a database first."), info: ""); return }
+        wc.window?.makeKeyAndOrderFront(nil)
+        wc.addTokenSource(p)
+        refresh += 1
     }
 }
 

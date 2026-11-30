@@ -222,6 +222,8 @@ claude mcp add password-safe -- "/Applications/Password Safe.app/Contents/MacOS/
 - With several databases open, requests go to the one named with `--db` / the MCP `database` argument, or to the default you choose in AI Agent Access; never just the frontmost window. The prompt and the log show which database.
 - **Inject by default:** secrets go into the command's environment, and any occurrence in its output is replaced with `[REDACTED:NAME]`. The prompt shows the exact command, the reason given, and the requesting process chain (e.g. `pwsafe-agent ← node ← claude`).
 - **Reveal**, which returns the value to the agent, has its own explicit prompt.
+- **Token sources** (Cloudflare, Linode, GitHub App, OAuth 2): the stored credential is never handed out. The agent gets a new token limited to the permissions, resources and minutes it asked for, within limits set on the entry, and the token is revoked when its command finishes. Create one from Manage › AI Agents… › **New Token Source**.
+- Everything one command needs (secrets, files and tokens) is approved together in one prompt.
 - Optional 15-minute grants are off by default. They apply only to inject mode and only to the exact same client and command, and are cleared on lock, sleep and quit.
 - **One access log** for AI-agent requests *and* AutoFill fills, approved or denied, with no secret values. It's kept as `access-audit.jsonl` in the shared app-group container in signed builds, or as `~/Library/Application Support/Password Safe/agent-audit.jsonl` otherwise. It's viewable, filterable and exportable in the AI Agent Access window, and also in Console with `log stream --predicate 'subsystem == "org.pwsafe.mac.agent"'`.
 
