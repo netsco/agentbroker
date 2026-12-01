@@ -24,7 +24,7 @@ The main switch, default database, optional grants, reading the log, and the ent
 
 ### New token source
 
-New Token Source › Cloudflare opens Add Entry filled in; the limits are custom fields.
+A Cloudflare token source in the entry editor; the limits are custom fields (New Token Source sets them up in a guided sheet).
 
 | Light | Dark |
 |---|---|

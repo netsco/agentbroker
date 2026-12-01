@@ -220,7 +220,11 @@ public struct TokenSource: Sendable {
     func canMintTokens(_ p: String) -> Bool {
         let l = p.lowercased().trimmingCharacters(in: .whitespaces)
         switch provider {
-        case .cloudflare: return l.contains("api tokens") || l.contains("memberships") || l.contains("account settings write")
+        case .cloudflare:
+            // Access service tokens live on their own (possibly for ever), outside revocation.
+            let writes = l.contains("write") || l.contains("edit")
+            return l.contains("api tokens") || l.contains("memberships") || l.contains("account settings write")
+                || (l.contains("service token") && writes) || (l.contains("zero trust") && writes)
         case .linode: return l.contains("*") || l.hasPrefix("account:read_write")
         case .githubApp:
             // Installation tokens can't make tokens, but these let them create lasting
@@ -360,7 +364,12 @@ enum Cloudflare {
             let q = OAuth2.form(name)
             let (d, status) = try await http.send(try TokenMinter.request("\(base)/permission_groups?name=\(q)", bearer: s.secret))
             guard status == 200, let list = TokenMinter.json(d)?["result"] as? [[String: Any]] else {
-                throw TokenMinter.failure("Looking up the Cloudflare permission \"\(name)\"", status: status, d)
+                let e = TokenMinter.failure("Looking up the Cloudflare permission \"\(name)\"", status: status, d)
+                guard status == 401 || status == 403 else { throw e }
+                // The usual cause: a user token with an Account ID set, or the reverse.
+                throw TokenSourceError(e.message + (account != nil
+                    ? " The entry has an Account ID, so its password must be an account-owned token with Account API Tokens Edit. For a user token, remove the Account ID field."
+                    : " The entry's password must be a user API token with API Tokens Write. For an account-owned token, add the Account ID field."))
             }
             guard let g = list.first(where: { ($0["name"] as? String)?.caseInsensitiveCompare(name) == .orderedSame }),
                   let id = g["id"] as? String else {
@@ -406,6 +415,49 @@ enum Cloudflare {
         }
         return MintedToken(value: value, id: id, expires: expires, provider: .cloudflare,
                            revoke: try TokenMinter.request("\(base)/\(id)", method: "DELETE", bearer: s.secret))
+    }
+
+    /// Every permission group the stored token can see, as (name, isAccount). Only zone and
+    /// account permissions (the ones mint supports).
+    /// `selectable`: Cloudflare's is_selectable (whether this caller may put it in a token;
+    /// true when absent).
+    static func permissionGroups(_ s: TokenSource, http: TokenHTTP) async throws -> [(name: String, account: Bool, selectable: Bool)] {
+        let base = s.field("Account ID").map { "\(api)/accounts/\($0)/tokens" } ?? "\(api)/user/tokens"
+        let (d, status) = try await http.send(try TokenMinter.request("\(base)/permission_groups", bearer: s.secret))
+        guard status == 200, let list = TokenMinter.json(d)?["result"] as? [[String: Any]] else {
+            throw TokenMinter.failure("Listing Cloudflare permissions", status: status, d)
+        }
+        return list.compactMap { g in
+            guard let name = g["name"] as? String else { return nil }
+            let scopes = g["scopes"] as? [String] ?? []
+            let selectable = g["is_selectable"] as? Bool ?? true
+            if scopes.contains("com.cloudflare.api.account.zone") { return (name, false, selectable) }
+            if scopes.contains("com.cloudflare.api.account") { return (name, true, selectable) }
+            return nil
+        }
+    }
+
+    /// The zones the stored token can read (needs Zone Read on it), by name.
+    static func zones(_ s: TokenSource, http: TokenHTTP) async throws -> [(name: String, id: String)] {
+        var out: [(name: String, id: String)] = []
+        var page = 1
+        while true {
+            var url = "\(api)/zones?per_page=50&page=\(page)"
+            if let a = s.field("Account ID") { url += "&account.id=\(OAuth2.form(a))" }
+            let (d, status) = try await http.send(try TokenMinter.request(url, bearer: s.secret))
+            guard status == 200, let j = TokenMinter.json(d), let list = j["result"] as? [[String: Any]] else {
+                let e = TokenMinter.failure("Listing Cloudflare zones", status: status, d)
+                guard status == 401 || status == 403 else { throw e }
+                throw TokenSourceError(e.message + " To look zones up, edit the parent token in Cloudflare and add Zone › Zone › Read (All zones), or paste each Zone ID from the zone's Overview page.")
+            }
+            out += list.compactMap { z in (z["name"] as? String).flatMap { n in (z["id"] as? String).map { (n, $0) } } }
+            let info = j["result_info"] as? [String: Any]
+            let pages = info?["total_pages"] as? Int ?? 1
+            if page >= pages || list.isEmpty { break }
+            page += 1
+            guard page <= 1000 else { throw TokenSourceError("More than 50,000 Cloudflare zones: add the zones by hand.") }
+        }
+        return out.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     /// A zone id: given directly (32 hex), from Allowed Resources ("name=id"), or looked up
@@ -544,8 +596,12 @@ enum OAuth2 {
         }
         let t = MintedToken(value: value, id: nil, expires: now.addingTimeInterval(TimeInterval(lifetime ?? 0)), provider: .oauth2, revoke: revoke)
         if let problem {
-            await TokenMinter.revoke(t, http: http)
-            throw TokenSourceError(problem)
+            // Never leave a refused token alive quietly: retry, and say if it couldn't be revoked.
+            var revoked = false
+            for _ in 0..<3 where !revoked { revoked = await TokenMinter.revoke(t, http: http) }
+            throw TokenSourceError(problem + (revoked ? "" : t.revoke == nil
+                ? " It can't be revoked early (no Revoke URL) and lasts until it expires."
+                : " Revoking it failed too; it lasts until it expires."))
         }
         return t
     }

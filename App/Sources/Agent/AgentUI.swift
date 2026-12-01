@@ -29,29 +29,28 @@ enum AgentAuthorization {
     /// Shows the request, then requires Touch ID / Mac password (or the master password
     /// if LocalAuthentication is unavailable). Returns nil if denied.
     static func ask(request: AgentProtocol.Request, mode: AgentProtocol.Mode, peer: PeerInfo,
-                    items: [(name: String, field: String, entry: Entry)], session: DatabaseSession) -> Decision? {
+                    items: [(name: String, field: String, entry: Entry)], session: DatabaseSession,
+                    returnFocus: NSRunningApplication? = nil, allowGrant: Bool = true, afterUnlock: Bool = false) -> Decision? {
         // One approval at a time: a second request while a prompt is open is declined
         // (the client can retry), instead of stacking nested modal prompts.
         guard !inProgress else { return nil }
         inProgress = true
         // Hand focus back to whatever the user was in (Safari, Terminal…) once the
         // request is answered, so the app doesn't stay in front of it.
-        let previous = NSWorkspace.shared.frontmostApplication
+        let previous = returnFocus ?? NSWorkspace.shared.frontmostApplication
         defer {
             inProgress = false
-            if let previous, previous != NSRunningApplication.current, !previous.isTerminated {
-                NSApp.yieldActivation(to: previous)
-                previous.activate()
-            }
+            restoreFocus(previous)
         }
         NSApp.activate(ignoringOtherApps: true)
         let host = HostedSheet()
         var result: (approved: Bool, grant: Int?) = (false, nil)
         let view = AgentRequestView(request: request, mode: mode, peer: peer,
-                                    items: items.map { ($0.name, $0.field, $0.entry.group.isEmpty ? $0.entry.title : $0.entry.group + " › " + $0.entry.title) },
-                                    grantsAllowed: AgentGrants.shared.allowed && mode == .inject && !items.contains { $0.field.hasPrefix(AgentBridge.tokenItemPrefix) },
+                                    items: items.map { ($0.name, $0.field, label($0.entry, in: session.db)) },
+                                    grantsAllowed: allowGrant && AgentGrants.shared.allowed && mode == .inject && !items.contains { $0.field.hasPrefix(AgentBridge.tokenItemPrefix) },
                                     database: session.displayName + (session.url.map { " (\($0.lastPathComponent))" } ?? ""),
-                                    databaseColour: DatabaseColours.colour(for: session.url).color) { approved, grant in
+                                    databaseColour: DatabaseColours.colour(for: session.url).color,
+                                    secondFactor: !(afterUnlock && mode == .inject)) { approved, grant in
             result = (approved, grant); NSApp.stopModal()
         }
         host.setView(view)
@@ -69,9 +68,15 @@ enum AgentAuthorization {
         RunLoop.main.add(timer, forMode: .modalPanel)
         NSApp.runModal(for: host.window!)
         timer.invalidate()
-        host.window!.orderOut(nil)
+        // Keep the panel up (and the app active) until authentication is over: with no window
+        // left, the app can lose activation and the password dialog wouldn't get the keyboard.
+        defer { host.window!.orderOut(nil) }
         guard result.approved else { return nil }
+        host.window!.ignoresMouseEvents = true
+        NSApp.activate(ignoringOtherApps: true)
 
+        // Unlocked with Touch ID / a password for this very request moments ago: that was the user.
+        if afterUnlock && mode == .inject { return Decision(method: "unlocked for this request", grantMinutes: result.grant) }
         // Second factor: the user, not just a click (which another process could synthesise).
         let reason: String
         switch mode {
@@ -90,6 +95,22 @@ enum AgentAuthorization {
             if case .ok(let p, _) = r { ok = session.verify(passphrase: p) }
         }
         return ok ? Decision(method: "master-password", grantMinutes: result.grant) : nil
+    }
+
+    /// "Group › Title", plus the entry whose credential is really used for an alias or shortcut.
+    static func label(_ e: Entry, in db: PasswordDatabase) -> String {
+        func path(_ x: Entry) -> String { x.group.isEmpty ? x.title : x.group.replacingOccurrences(of: ".", with: " › ") + " › " + x.title }
+        switch e.kind {
+        case .normal: return path(e)
+        case .alias: return db.base(of: e).map { String(format: L("%@ (alias: password of %@)"), path(e), path($0)) } ?? path(e)
+        case .shortcut: return db.base(of: e).map { String(format: L("%@ (shortcut to %@)"), path(e), path($0)) } ?? path(e)
+        }
+    }
+
+    static func restoreFocus(_ app: NSRunningApplication?) {
+        guard let app, app != NSRunningApplication.current, !app.isTerminated else { return }
+        NSApp.yieldActivation(to: app)
+        app.activate()
     }
 
     /// Touch ID, Apple Watch or the Mac login password, via LocalAuthentication.
@@ -126,6 +147,8 @@ struct AgentRequestView: View {
     let grantsAllowed: Bool
     var database: String = ""
     var databaseColour: Color? = nil
+    /// Touch ID / password follows Allow (not when the database was just unlocked for this).
+    var secondFactor = true
     let done: (Bool, Int?) -> Void
     @State private var grant = false
 
@@ -191,7 +214,7 @@ struct AgentRequestView: View {
             HStack {
                 Spacer()
                 Button(L("Deny")) { done(false, nil) }.keyboardShortcut(.cancelAction)
-                Button(mode == .reveal ? L("Reveal…") : (mode == .autofill ? L("Fill…") : L("Allow…"))) { done(true, grant ? 15 : nil) }
+                Button(mode == .reveal ? L("Reveal…") : (mode == .autofill ? L("Fill…") : (secondFactor ? L("Allow…") : L("Allow")))) { done(true, grant ? 15 : nil) }
             }
         }
         .padding(20).frame(width: 580)

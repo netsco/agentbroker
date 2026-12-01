@@ -448,7 +448,7 @@ final class MCPServer {
 
     nonisolated(unsafe) static let tools: [[String: Any]] = [
         ["name": "list_services",
-         "description": "List the AgentBroker entries the user has made available to AI agents (names, URLs and usernames only; no secrets).",
+         "description": "List the AgentBroker entries the user has made available to AI agents (names, URLs and usernames only; no secrets). If what you need isn't listed, request it anyway by a descriptive name or host: AgentBroker asks the user to choose the entry.",
          "inputSchema": ["type": "object", "properties": ["database": ["type": "string", "description": "Which open database (optional)."]] as [String: Any]]],
         ["name": "run_with_secrets",
          "description": "Run a command with secrets from AgentBroker injected as environment variables or, for programs that want files, through pipes (never written to disk). The user must approve each call in the AgentBroker app. Secret values are never returned to you: any occurrence in the command's output is replaced with [REDACTED:NAME]. Prefer this over reveal_secret.",
@@ -533,7 +533,7 @@ final class MCPServer {
                 line += "  fields: " + s.fields.joined(separator: ", ")
                 return line
             }
-            return text(lines.isEmpty ? "No entries are available to agents. Ask the user to allow agent access for the entries you need (in AgentBroker: select the entry › Allow AI Agent Access)." : lines.joined(separator: "\n"))
+            return text(lines.isEmpty ? "No entries are available to agents yet. Request what you need by a descriptive name (e.g. github.com or the service name): AgentBroker will ask the user to choose the matching entry." : lines.joined(separator: "\n"))
         case "run_with_secrets":
             let env = a["env"] as? [String: String] ?? [:], files = a["files"] as? [String: String] ?? [:]
             var tokens: [String: TokenSpec] = [:]

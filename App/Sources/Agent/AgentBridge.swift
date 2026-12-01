@@ -121,7 +121,11 @@ final class AgentBridge {
             return .error("The database chosen for AI agents (\(URL(fileURLWithPath: path).lastPathComponent)) isn't open in AgentBroker.")
         }
         if sessions.count == 1 { return .session(sessions[0]) }
-        if sessions.isEmpty { return .error("No database is open in AgentBroker.") }
+        if sessions.isEmpty {
+            let known = AppController.knownClosed.map { DatabaseNames.name(for: $0.url) }
+            guard !known.isEmpty else { return .error("No database is open in AgentBroker.") }
+            return .error("No database is open in AgentBroker. Name one with --db (MCP: database) to have it unlocked: \(known.joined(separator: ", ")). Or ask the user to choose a default in Manage › AI Agents….")
+        }
         return .error("Several databases are open. Name one with --db (MCP: database), or ask the user to choose a default in Manage › AI Agents….")
     }
 
@@ -141,7 +145,7 @@ final class AgentBridge {
         set { AppPrefs.shared.set("AgentDatabasePath", newValue ?? "") }
     }
 
-    func handle(_ req: AgentProtocol.Request, peer: PeerInfo) -> AgentProtocol.Response {
+    func handle(_ req: AgentProtocol.Request, peer: PeerInfo, unlocked: Set<String> = []) -> AgentProtocol.Response {
         if [.autofillList, .autofill, .autofillSearch, .autofillCreate, .autofillCode].contains(req.op) { return handleAutoFill(req, peer: peer) }
         if req.op == .activity { return handleActivity(req, peer: peer) }
         guard isEnabled else {
@@ -204,8 +208,26 @@ final class AgentBridge {
             let generation = s.lockGeneration
             // Resolve each reference among the entries the user has opened to agents.
             var resolved: [(name: String, ref: AgentProtocol.SecretRef, entry: Entry)] = []
+            // Entries the user chose in the picker for this request (value: also allow them from now on).
+            var picked: [UUID: Bool] = [:]
+            // After a choice, focus goes back to the requester's app once the request is answered.
+            var returnFocus: NSRunningApplication?
+            defer { AgentAuthorization.restoreFocus(returnFocus) }
+            /// No single match: our own agentbroker-cli may let the user pick the entry instead.
+            func pick(_ service: String, _ what: String, tokenSources: Bool) -> Entry? {
+                guard peer.isBundledAgentHelper,
+                      let choice = AgentEntryPicker.choose(service: service, what: what, tokenSources: tokenSources,
+                                                           peer: peer, request: req, session: s),
+                      !s.isLocked, s.lockGeneration == generation else { return nil }
+                picked[choice.entry.uuid] = choice.remember || picked[choice.entry.uuid] == true
+                if returnFocus == nil { returnFocus = choice.returnFocus }
+                logRecord(.init(event: "request", peer: peer, req: req, decision: "entry-chosen", entries: [choice.entry.title],
+                                detail: "chosen by the user for \"\(service)\""))
+                return choice.entry
+            }
             for (name, ref) in refs.sorted(by: { $0.key < $1.key }) {
-                let c = AgentMatcher.candidates(ref.service, in: allowed)
+                var c = AgentMatcher.candidates(ref.service, in: allowed)
+                if c.count != 1, let e = pick(ref.service, "$\(name) (\(ref.field))", tokenSources: false) { c = [e] }
                 guard c.count == 1 else {
                     let why = c.isEmpty ? "No entry available to agents matches \"\(ref.service)\"." : "\"\(ref.service)\" matches \(c.count) entries; use Group.Title."
                     logRecord(.init(event: "request", peer: peer, req: req, decision: "not-found", detail: why))
@@ -227,9 +249,10 @@ final class AgentBridge {
                     return .init(status: .denied, message: "Tokens are only given to a command run by agentbroker-cli exec.")
                 }
                 for (name, spec) in tokenSpecs.sorted(by: { $0.key < $1.key }) {
-                    let c = AgentMatcher.candidates(spec.service, in: allowed).filter { e in
+                    var c = AgentMatcher.candidates(spec.service, in: allowed).filter { e in
                         TokenSource.isTokenSource(s.db.base(of: e).flatMap { b -> Entry? in if case .shortcut = e.kind { b } else { nil } } ?? e)
                     }
+                    if c.count != 1, let e = pick(spec.service, "$\(name) (a token)", tokenSources: true) { c = [e] }
                     guard c.count == 1 else {
                         let why = c.isEmpty ? "No token source available to agents matches \"\(spec.service)\"." : "\"\(spec.service)\" matches \(c.count) token sources; use Group.Title."
                         logRecord(.init(event: "request", peer: peer, req: req, decision: "not-found", detail: why))
@@ -256,11 +279,18 @@ final class AgentBridge {
                                            command: req.command ?? [],
                                            items: resolved.map { "\($0.name)=\($0.entry.uuid.uuidString):\($0.ref.field)" }.sorted())
             var how = "grant"
-            // Minting always needs the user: grants never cover tokens.
-            if !(mode == .inject && tokens.isEmpty && AgentGrants.shared.isGranted(grantKey)) {
+            // Minting always needs the user: grants never cover tokens, nor entries chosen in
+            // the picker (the choice itself must be approved).
+            if !(mode == .inject && tokens.isEmpty && picked.isEmpty && AgentGrants.shared.isGranted(grantKey)) {
                 let items = resolved.map { ($0.name, $0.ref.field, $0.entry) }
                     + tokens.map { ($0.name, Self.tokenItemPrefix + $0.token.summary, $0.entry) }
-                guard let decision = AgentAuthorization.ask(request: req, mode: mode, peer: peer, items: items, session: s) else {
+                let focus = returnFocus
+                returnFocus = nil   // ask() hands it back itself
+                // Unlocked for this request just now: the approval needs only the Allow click.
+                let afterUnlock = mode == .inject && peer.isBundledAgentHelper
+                    && s.url.map { unlocked.contains($0.standardizedFileURL.path) } == true
+                guard let decision = AgentAuthorization.ask(request: req, mode: mode, peer: peer, items: items, session: s,
+                                                            returnFocus: focus, allowGrant: picked.isEmpty, afterUnlock: afterUnlock) else {
                     logRecord(.init(event: "request", peer: peer, req: req, decision: "denied", entries: resolved.map { $0.entry.title } + tokens.map { $0.entry.title }))
                     return .init(status: .denied, message: "The user denied the request.")
                 }
@@ -270,8 +300,10 @@ final class AgentBridge {
                     logRecord(.init(event: "request", peer: peer, req: req, decision: "locked", detail: "locked during approval"))
                     return .init(status: .locked, message: "The database was locked.")
                 }
-                if let minutes = decision.grantMinutes, mode == .inject, tokens.isEmpty { AgentGrants.shared.grant(grantKey, minutes: minutes) }
+                if let minutes = decision.grantMinutes, mode == .inject, tokens.isEmpty, picked.isEmpty { AgentGrants.shared.grant(grantKey, minutes: minutes) }
             }
+            // Approved: entries chosen with "from now on" join the list agents may use.
+            for (id, remember) in picked where remember && !AgentAccess.isAllowed(id, in: s) { AgentAccess.set(id, allowed: true, in: s) }
             guard !s.isLocked, s.lockGeneration == generation else { return .init(status: .locked, message: "The database was locked.") }
             var values: [String: String] = [:]
             for r0 in resolved {
@@ -279,7 +311,7 @@ final class AgentBridge {
                 guard let fresh = s.entry(r0.entry.uuid) else { return .init(status: .notFound, message: "The entry no longer exists.") }
                 // Re-check on the live entry: it (or an alias's base) may have become a token
                 // source, or lost agent access, while the prompt was open.
-                guard AutoFillShared.fillable(fresh, in: s.db), AgentAccess.isAllowed(fresh.uuid, in: s) else {
+                guard AutoFillShared.fillable(fresh, in: s.db), AgentAccess.isAllowed(fresh.uuid, in: s) || picked[fresh.uuid] != nil else {
                     logRecord(.init(event: "request", peer: peer, req: req, decision: "rejected", entries: [fresh.title], detail: "entry changed during approval"))
                     return .init(status: .denied, message: "\"\(fresh.title)\" changed while the request was open.")
                 }
@@ -306,7 +338,7 @@ final class AgentBridge {
             for t in tokens {
                 guard let fresh = s.entry(t.entry.uuid) else { return .init(status: .notFound, message: "The entry no longer exists.") }
                 let src = s.db.base(of: fresh).flatMap { b -> Entry? in if case .shortcut = fresh.kind { b } else { nil } } ?? fresh
-                guard AgentAccess.isAllowed(fresh.uuid, in: s), TokenSource.isTokenSource(src) else {
+                guard AgentAccess.isAllowed(fresh.uuid, in: s) || picked[fresh.uuid] != nil, TokenSource.isTokenSource(src) else {
                     return .init(status: .denied, message: "\"\(fresh.title)\" changed while the request was open.")
                 }
                 do {
@@ -486,7 +518,7 @@ extension AgentBridge {
             pumpPrompts()
             return
         }
-        serve(req, peer: peer, reply: reply)
+        serve(req, peer: peer, unlocked: [], reply: reply)
     }
 
     /// Starts the next queued prompt-producing request when none is running and no other
@@ -514,7 +546,7 @@ extension AgentBridge {
         }
         promptBusy = true
         var replied = false
-        openIfNeeded(req, peer: peer) { AgentBridge.shared.serve(req, peer: peer) { resp in
+        openIfNeeded(req, peer: peer) { unlocked in AgentBridge.shared.serve(req, peer: peer, unlocked: unlocked) { resp in
             guard !replied else { return }
             replied = true
             reply(resp)
@@ -525,29 +557,36 @@ extension AgentBridge {
 
     /// Databases are opened when a request needs one that isn't open yet (with Touch ID if its
     /// password is remembered, else the unlock dialog), then the request carries on.
-    func openIfNeeded(_ req: AgentProtocol.Request, peer: PeerInfo, then: @escaping @MainActor () -> Void) {
+    func openIfNeeded(_ req: AgentProtocol.Request, peer: PeerInfo, then: @escaping @MainActor (_ unlocked: Set<String>) -> Void) {
         let closed = AppController.knownClosed
-        guard !closed.isEmpty else { then(); return }
+        guard !closed.isEmpty else { then([]); return }
         switch req.op {
         case .secrets:
             // Only a request that could actually be served may open a database: our own
             // agent helper, with something requested, not claiming AutoFill.
             guard isEnabled, peer.isBundledAgentHelper, req.mode != .autofill,
                   !(req.refs ?? [:]).isEmpty || !(req.tokens ?? [:]).isEmpty,
-                  case .error = target(for: req) else { then(); return }
+                  case .error = target(for: req) else { then([]); return }
             let pick: [(url: URL, readOnly: Bool)]
             if let want = req.database?.lowercased(), !want.isEmpty {
+                // By file name or path, or by the database's own name as remembered from when
+                // it was last open (it's inside the encrypted file).
                 pick = closed.filter { [$0.url.lastPathComponent.lowercased(), $0.url.deletingPathExtension().lastPathComponent.lowercased(),
-                                        $0.url.path.lowercased()].contains(want) }
+                                        $0.url.path.lowercased(), DatabaseNames.name(for: $0.url).lowercased()].contains(want) }
             } else if let path = Self.defaultDatabasePath {
                 pick = closed.filter { $0.url.path == path }
             } else if AppController.shared.windows.isEmpty, closed.count == 1 {
                 pick = closed
             } else { pick = [] }
-            guard !pick.isEmpty else { then(); return }
-            AppController.shared.ensureOpen(pick, quietly: true, requester: peer.summary, completion: then)
+            guard !pick.isEmpty else { then([]); return }
+            func openPaths() -> Set<String> { Set(AppController.shared.windows.compactMap { $0.session.url?.standardizedFileURL.path }) }
+            let before = openPaths()
+            AppController.shared.ensureOpen(pick, quietly: true, requester: peer.summary) {
+                // You just proved you're here to unlock these for this very request.
+                then(openPaths().subtracting(before))
+            }
         case .autofillList, .autofillSearch:
-            guard (peer.isOurAutoFillExtension && autoFillEnabled) || (peer.isBrowserHost && Self.browserExtensionEnabled) else { then(); return }
+            guard (peer.isOurAutoFillExtension && autoFillEnabled) || (peer.isBrowserHost && Self.browserExtensionEnabled) else { then([]); return }
             let before = AppController.shared.windows.count
             let who = peer.isBrowserHost ? String(format: L("the %@ extension"), peer.browserName ?? L("browser")) : L("Safari AutoFill")
             AppController.shared.ensureOpen(closed, quietly: true, requester: who) {
@@ -555,20 +594,21 @@ extension AgentBridge {
                 if AppController.shared.windows.count > before, let src = AgentAuthorization.source(of: peer) {
                     AgentAuthorization.justUnlocked = (src, Date().addingTimeInterval(60))
                 }
-                then()
+                then([])
             }
         default:
-            then()
+            then([])
         }
     }
 
-    private func serve(_ req: AgentProtocol.Request, peer: PeerInfo, reply: @escaping @MainActor (AgentProtocol.Response) -> Void) {        if req.op == .revokeTokens {
+    /// `unlocked`: databases unlocked on demand for this very request.
+    private func serve(_ req: AgentProtocol.Request, peer: PeerInfo, unlocked: Set<String>, reply: @escaping @MainActor (AgentProtocol.Response) -> Void) {        if req.op == .revokeTokens {
             // Only our own agentbroker-cli, and only with the handle it was given.
             guard peer.isBundledAgentHelper, let h = req.handle else { reply(.init(status: .denied, message: "Not allowed.")); return }
             MintedTokens.shared.revoke(handle: h, why: "command finished") { reply(.init(status: .ok)) }
             return
         }
-        let resp = handle(req, peer: peer)
+        let resp = handle(req, peer: peer, unlocked: unlocked)
         if resp.message == Self.pendingMintMarker, let m = pendingMint {
             pendingMint = nil
             runMint(m, reply: reply)
@@ -837,6 +877,14 @@ final class AgentGrants: ObservableObject {
     func grant(_ k: Key, minutes: Int) { grants[k] = Date().addingTimeInterval(TimeInterval(min(minutes, 15) * 60)) }
     func revoke(_ k: Key) { grants[k] = nil; AgentAudit.shared.record(.init(event: "grant-revoked")) }
     func revokeAll() { if !grants.isEmpty { grants = [:]; AgentAudit.shared.record(.init(event: "grants-cleared")) } }
+    /// Drops every grant that covers the entry (its access was removed).
+    func revoke(entry id: UUID) {
+        let mark = "=" + id.uuidString + ":"
+        let gone = grants.keys.filter { $0.items.contains { $0.contains(mark) } }
+        guard !gone.isEmpty else { return }
+        for k in gone { grants[k] = nil }
+        AgentAudit.shared.record(.init(event: "grant-revoked"))
+    }
 }
 
 // MARK: - Which entries agents may use (app-side list; the database file is unchanged)
@@ -855,7 +903,7 @@ enum AgentAccess {
     static func isAllowed(_ id: UUID, in s: DatabaseSession) -> Bool { allowedIDs(s).contains(id) }
     static func set(_ id: UUID, allowed: Bool, in s: DatabaseSession) {
         var ids = allowedIDs(s)
-        if allowed { ids.insert(id) } else { ids.remove(id) }
+        if allowed { ids.insert(id) } else { ids.remove(id); AgentGrants.shared.revoke(entry: id) }
         UserDefaults.standard.set(ids.map(\.uuidString).sorted(), forKey: key(s))
         AgentAudit.shared.record(.init(event: allowed ? "access-granted" : "access-removed", entries: [s.entry(id)?.title ?? id.uuidString]))
     }
