@@ -25,7 +25,7 @@ struct OptionsPage: View {
             .padding(20)
             if let why = model.dbDisabledReason, tab.hasDatabasePrefs {
                 Label(why, systemImage: "info.circle")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 20).padding(.bottom, 8)
             }
@@ -141,7 +141,7 @@ struct BackupsTab: View {
                             }
                             .pickerStyle(.radioGroup).labelsHidden()
                             if m.backupDirOther, m.expandedBackupDir != (m.strings["BackupDir"] ?? "") {
-                                Text(m.expandedBackupDir).font(.caption).foregroundStyle(.secondary)
+                                Text(m.expandedBackupDir).font(.callout).foregroundStyle(.secondary)
                             }
                         }
                         .padding(6).frame(maxWidth: .infinity, alignment: .leading)
@@ -155,7 +155,7 @@ struct BackupsTab: View {
                     Text(L("In addition, a copy of the database is always kept before each save, whatever the settings above. Recent saves and one copy per day are kept."))
                         .font(.callout).fixedSize(horizontal: false, vertical: true)
                     HStack {
-                        Text(BackupPolicy.defaultSafetyArchive.path).font(.caption).foregroundStyle(.secondary)
+                        Text(BackupPolicy.defaultSafetyArchive.path).font(.callout).foregroundStyle(.secondary)
                             .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                         Spacer()
                         Button(L("Show in Finder")) {
@@ -218,11 +218,11 @@ struct DisplayTab: View {
                 VStack(alignment: .leading) {
                     Toggle(L("Enable Transparency"), isOn: m.bool("EnableWindowTransparency"))
                     HStack {
-                        Text(L("Opaque")).font(.caption)
+                        Text(L("Opaque")).font(.callout)
                         Slider(value: Binding(get: { Double(m.ints["WindowTransparency"] ?? 0) }, set: { m.ints["WindowTransparency"] = Int($0.rounded()) }),
                                in: 0...Double(OptionsModel.intRange("WindowTransparency").upperBound), step: 5)
                             .frame(width: 220)
-                        Text("\(m.ints["WindowTransparency"] ?? 0)%").font(.caption).monospacedDigit().frame(width: 40, alignment: .leading)
+                        Text("\(m.ints["WindowTransparency"] ?? 0)%").font(.callout).monospacedDigit().frame(width: 40, alignment: .leading)
                     }
                     .disabled(m.bools["EnableWindowTransparency"] != true)
                     .help(L("This is the percentage of Window transparency. 0% means normal fully opaque and 100% is totally transparent and invisible. Values greater than 50% are not supported. Note: This only applies to the main dialog window."))
@@ -394,14 +394,14 @@ struct SecurityTab: View {
                            in: 0...Double(HashIters.maxUnlockDifficulty), step: 1)
                         .frame(width: 320)
                     HStack {
-                        Text(L("Standard")).font(.caption)
+                        Text(L("Standard")).font(.callout)
                         Spacer()
-                        Text(L("Maximum")).font(.caption)
+                        Text(L("Maximum")).font(.callout)
                     }.frame(width: 320)
                     Text(String(format: L("%@ hash iterations"), NumberFormatter.localizedString(
                         from: NSNumber(value: m.session.map { HashIters.iterations(forUnlockDifficulty: m.unlockLevel, current: $0.db.iterations) }
                                         ?? HashIters.iterations(forUnlockDifficulty: m.unlockLevel)), number: .decimal)))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.callout).foregroundStyle(.secondary)
                 }
                 .padding(6).frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -550,7 +550,7 @@ struct SystemTab: View {
                     Toggle(L("Download and install updates automatically"), isOn: m.bool("AutoInstallUpdates"))
                         .disabled(m.bools["CheckForUpdates"] != true)
                     Text(L("Updates are only installed if they are signed by the same developer and notarised by Apple. You can also choose AgentBroker › Check for Updates… at any time."))
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(6).frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -572,7 +572,7 @@ struct QuickFindShortcutRow: View {
                 if let v = GlobalHotKey.encode(e) { key = v; GlobalHotKey.quickFindKey = v } else { NSSound.beep() }
             }
             .disabled(!enabled)
-            Text(L("Search open databases from anywhere and copy a username, password or code.")).font(.caption).foregroundStyle(.secondary)
+            Text(L("Search open databases from anywhere and copy a username, password or code.")).font(.callout).foregroundStyle(.secondary)
         }
     }
 }

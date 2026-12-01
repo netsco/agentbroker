@@ -275,7 +275,7 @@ struct AETOTPCode: View {
                     HStack(spacing: 4) {
                         Image(systemName: "clock")
                         Text(code).font(.body.monospacedDigit())
-                        Text("\(p.secondsRemaining(at: ctx.date))s").foregroundStyle(.secondary).font(.caption)
+                        Text("\(p.secondsRemaining(at: ctx.date))s").foregroundStyle(.secondary).font(.callout)
                     }
                 }
                 .help(L("Click to copy the authentication code"))
@@ -436,7 +436,7 @@ struct AEDatesTab: View {
                         Text(originalExpiry)
                     }
                     if m.isAlias {
-                        Text(L("An alias uses its base entry's password expiry.")).font(.caption).foregroundStyle(.secondary)
+                        Text(L("An alias uses its base entry's password expiry.")).font(.callout).foregroundStyle(.secondary)
                     }
                 }
                 .padding(4)
@@ -600,11 +600,11 @@ private struct EditorBreadcrumb: View {
             Text(L("Add Entry")).font(.headline)
         } else {
             VStack(alignment: .leading, spacing: 3) {
-                Text(m.readOnly ? L("View Entry") : L("Edit Entry")).font(.caption).foregroundStyle(.secondary)
+                Text(m.readOnly ? L("View Entry") : L("Edit Entry")).font(.callout).foregroundStyle(.secondary)
                 HStack(spacing: 5) {
                     ForEach(Array(groups.enumerated()), id: \.offset) { _, g in
                         Text(g).foregroundStyle(.secondary)
-                        Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+                        Image(systemName: "chevron.right").font(.callout.weight(.semibold)).foregroundStyle(.tertiary)
                     }
                     Text(m.original.title.isEmpty ? L("(untitled)") : m.original.title).fontWeight(.semibold)
                 }

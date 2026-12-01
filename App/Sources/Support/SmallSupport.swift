@@ -267,7 +267,7 @@ private struct StartAction: View {
                 Image(systemName: symbol).font(.system(size: 18)).frame(width: 26).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(.system(size: 13, weight: .semibold))
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                    Text(subtitle).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
             }
@@ -293,7 +293,7 @@ private struct RecentRow: View {
                     if let c = DatabaseColours.colour(for: url).color { Circle().fill(c).frame(width: 8, height: 8) }
                     Text(DatabaseNames.name(for: url)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 }
-                Text(folder).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                Text(folder).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
         }
         .padding(.vertical, 3)

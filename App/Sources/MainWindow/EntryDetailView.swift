@@ -102,7 +102,7 @@ private struct EntryDetailContent: View {
                 if !src.notes.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            Text(L("Notes")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            Text(L("Notes")).font(.callout.weight(.semibold)).foregroundStyle(.secondary)
                             Spacer()
                             Button { owner.copyNotes(nil) } label: { Image(systemName: "doc.on.doc") }
                                 .buttonStyle(.borderless).help(L("Copy Notes"))
@@ -177,7 +177,7 @@ private struct EntryDetailContent: View {
             }
             if let d = entry.modified ?? entry.created { Text(String(format: L("Modified %@"), Fmt.date(d))) }
             if let d = entry.passwordModified { Text(String(format: L("Password changed %@"), Fmt.date(d))) }
-        }.font(.caption).foregroundStyle(.secondary)
+        }.font(.callout).foregroundStyle(.secondary)
     }
 }
 
@@ -197,7 +197,7 @@ private struct FieldRow<Accessory: View>: View {
         VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(label).font(.caption).foregroundStyle(.secondary)
+                    Text(label).font(.callout).foregroundStyle(.secondary)
                     Text(value).font(monospaced ? .body.monospaced() : .body).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                 }
                 Spacer(minLength: 4)
@@ -230,7 +230,7 @@ private struct NoteLine: View {
             Text(text.isEmpty ? " " : text).font(Font(Fonts.notes)).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if !text.trimmingCharacters(in: .whitespaces).isEmpty {
-                Button(action: copy) { Image(systemName: "doc.on.doc").font(.caption) }
+                Button(action: copy) { Image(systemName: "doc.on.doc").font(.callout) }
                     .buttonStyle(.borderless).help(L("Copy this line"))
                     .opacity(hover ? 1 : 0)
             }
@@ -258,7 +258,7 @@ private struct TOTPRow: View {
                     Circle().trim(from: 0, to: CGFloat(left) / CGFloat(params.timeStep))
                         .stroke(left <= 5 ? Color.red : Color.accentColor, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                         .rotationEffect(.degrees(-90))
-                    Text("\(left)").font(.system(size: 9).monospacedDigit())
+                    Text("\(left)").font(.system(size: 11).monospacedDigit())
                 }.frame(width: 22, height: 22)
             }
         }

@@ -71,11 +71,11 @@ struct YubiConfigView: View {
                 .padding(6)
             }
             if session.isReadOnly {
-                Text(L("The database is open read-only, so the YubiKey can't be set.")).font(.caption).foregroundStyle(.secondary)
+                Text(L("The database is open read-only, so the YubiKey can't be set.")).font(.callout).foregroundStyle(.secondary)
             }
             HStack(alignment: .top) {
                 if busy { ProgressView().controlSize(.small) }
-                Text(status).font(.caption).foregroundStyle(statusIsError ? .red : .secondary)
+                Text(status).font(.callout).foregroundStyle(statusIsError ? .red : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {

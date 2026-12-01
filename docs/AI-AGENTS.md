@@ -7,7 +7,12 @@ password (the master password if neither is available).
 ## Turning it on
 1. Manage › **AI Agents…** → "Allow AI agents to request secrets".
 2. Select each entry an agent may use → Edit › **Allow AI Agent Access**
-   (shown with ✦ in the details pane). Nothing else can be requested.
+   (shown with ✦ in the details pane). Nothing else can be requested without you.
+
+If a request from the bundled agentbroker-cli names something that matches no allowed entry
+(or several), AgentBroker shows a search so you can **choose the entry** it means, or cancel.
+The request then goes through the normal approval. With *Let agents use this entry from now
+on* ticked (off by default), the entry is added to the allowed list once you approve.
 
 ## Using it
 The CLI is bundled at `AgentBroker.app/Contents/MacOS/agentbroker-cli`.
@@ -25,8 +30,11 @@ remembers the databases from last session. A request that names one that isn't o
 or the default database for agents) unlocks it first, in the background: one Touch ID / Mac
 password prompt if its password is remembered, otherwise the unlock dialog, which says which
 program asked. Only a request that could be served can trigger this (from the bundled
-agentbroker-cli, with something requested). A request whose caller gives up while waiting
-behind another prompt is dropped.
+agentbroker-cli, with something requested). A closed database can be named by its file name or
+by its database name (remembered from when it was last open). Once it's unlocked for that
+request, the approval prompt for it needs only the Allow click: you've just proved you're
+there. Reveal requests (`get`) still ask for Touch ID again. A request whose caller gives up
+while waiting behind another prompt is dropped.
 
 ## Several databases open
 Requests are served from: the database the request names (`agentbroker-cli --db NAME …`,
@@ -45,9 +53,12 @@ A token-source entry holds a credential that can create tokens. Agents never get
 approved request gets a **new token** limited to what it asked for, which is **revoked when
 its command finishes** (also when the database locks and at quit; its expiry is the backstop).
 
-Create one from Manage › AI Agents… › **New Token Source** (it opens Add Entry, filled in,
-and allows the entry for agents). Configuration is in custom fields, so the file still opens
-in Password Safe on Windows:
+Create one from Manage › AI Agents… › **New Token Source**. The setup sheet asks only for what
+the provider needs (for Cloudflare: user or account-owned token, then the Account ID only for
+the latter; zones as name and Zone ID), checks it before saving, and **Test** makes a
+one-minute token with every allowed permission and revokes it. The entry is saved with the
+fields below and allowed for agents; edit it later in the ordinary entry editor.
+Configuration is in custom fields, so the file still opens in Password Safe on Windows:
 
 | Field | Meaning |
 |---|---|

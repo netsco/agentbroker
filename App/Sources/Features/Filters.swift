@@ -446,7 +446,7 @@ struct ManageFiltersView: View {
             }
             if !model.dbFiltersReadable {
                 Text(L("The filters stored in this database could not be read. They are kept unchanged."))
-                    .font(.caption).foregroundStyle(.orange)
+                    .font(.callout).foregroundStyle(.orange)
             }
             HStack { Text(L("Selected filter details:")); Text(model.selected?.name ?? "").bold() }
             Table(detailRows) {
@@ -518,7 +518,7 @@ struct SetFiltersView: View {
             HStack { Text(L("Filter name:")); TextField("", text: $filter.name).frame(width: 260) }
             FilterRowsEditor(rows: $filter.main, part: .main, hasAttachments: hasAttachments, openSub: { subEditor = $0 })
                 .frame(minHeight: 220)
-            if !message.isEmpty { Text(message).foregroundStyle(.red).font(.caption) }
+            if !message.isEmpty { Text(message).foregroundStyle(.red).font(.callout) }
             HStack {
                 Button(L("Help")) { HelpSupport.open() }
                 Spacer()
@@ -607,7 +607,7 @@ struct FilterRowsEditor: View {
                 Text(L("And / Or")).frame(width: 80, alignment: .leading)
                 Text(L("Field")).frame(width: 210, alignment: .leading)
                 Text(L("Criteria")); Spacer()
-            }.font(.caption).foregroundStyle(.secondary).padding(.vertical, 4)
+            }.font(.callout).foregroundStyle(.secondary).padding(.vertical, 4)
             Divider()
             ScrollView {
                 VStack(spacing: 4) {
@@ -710,7 +710,7 @@ struct CriteriaView: View {
                 }
                 content
             }
-            if !message.isEmpty { Text(message).foregroundStyle(.red).font(.caption) }
+            if !message.isEmpty { Text(message).foregroundStyle(.red).font(.callout) }
             HStack {
                 Button(L("Help")) { HelpSupport.open() }
                 Spacer()
@@ -760,7 +760,7 @@ struct CriteriaView: View {
                     DatePicker(L("Date"), selection: $d1, displayedComponents: .date)
                     if row.rule == .between { DatePicker(L("and"), selection: $d2, displayedComponents: .date) }
                 } else {
-                    Text(L("Relative dates are in days relative to today e.g. '-1' is yesterday and '1' is tomorrow")).font(.caption)
+                    Text(L("Relative dates are in days relative to today e.g. '-1' is yesterday and '1' is tomorrow")).font(.callout)
                     TextField(L("Days"), value: $row.num1, format: .number)
                     if row.rule == .between { TextField(L("and"), value: $row.num2, format: .number) }
                 }

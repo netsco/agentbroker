@@ -56,23 +56,23 @@ struct AccessLogView: View {
                 Button(L("Clear Log…")) { if Alerts.confirm(L("Clear the access log?"), destructive: true) { audit.clear() } }
             }
             Text(L("Every fill and every AI-agent request, approved or not. Secret values are never recorded."))
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.callout).foregroundStyle(.secondary)
             Table(shown) {
-                TableColumn(L("Time")) { r in Text(Fmt.date(r.time)).font(.caption) }.width(min: 110, ideal: 130)
+                TableColumn(L("Time")) { r in Text(Fmt.date(r.time)).font(.callout) }.width(min: 110, ideal: 130)
                 TableColumn(L("Source")) { r in
-                    Label(r.sourceLabel, systemImage: r.source == "autofill" ? "globe" : (r.source == "browser" ? "puzzlepiece.extension" : "sparkles")).font(.caption)
+                    Label(r.sourceLabel, systemImage: r.source == "autofill" ? "globe" : (r.source == "browser" ? "puzzlepiece.extension" : "sparkles")).font(.callout)
                 }.width(min: 70, ideal: 90)
-                TableColumn(L("Event")) { r in Text(r.event + (r.mode.map { " (\($0))" } ?? "")).font(.caption) }.width(min: 80, ideal: 110)
+                TableColumn(L("Event")) { r in Text(r.event + (r.mode.map { " (\($0))" } ?? "")).font(.callout) }.width(min: 80, ideal: 110)
                 TableColumn(L("Decision")) { r in
-                    Text(r.decision ?? "").font(.caption.weight(.semibold))
+                    Text(r.decision ?? "").font(.callout.weight(.semibold))
                         .foregroundStyle(["approved", "revoked"].contains(r.decision ?? "") ? .green : (r.decision == "denied" ? .red : .secondary))
                 }.width(min: 60, ideal: 80)
-                TableColumn(L("Database")) { r in Text(r.database ?? "").font(.caption) }.width(min: 70, ideal: 100)
-                TableColumn(L("Entries")) { r in Text((r.entries ?? r.refs ?? []).joined(separator: ", ")).font(.caption) }
-                TableColumn(L("Requested by")) { r in Text(r.process ?? r.client ?? "").font(.caption).help(r.client ?? "") }
+                TableColumn(L("Database")) { r in Text(r.database ?? "").font(.callout) }.width(min: 70, ideal: 100)
+                TableColumn(L("Entries")) { r in Text((r.entries ?? r.refs ?? []).joined(separator: ", ")).font(.callout) }
+                TableColumn(L("Requested by")) { r in Text(r.process ?? r.client ?? "").font(.callout).help(r.client ?? "") }
                 TableColumn(L("Details")) { r in
                     let text = [r.reason.map { "“\($0)”" }, r.command?.joined(separator: " "), r.detail].compactMap { $0 }.joined(separator: "  ")
-                    Text(text).font(.caption).help(text)
+                    Text(text).font(.callout).help(text)
                 }
             }
         }

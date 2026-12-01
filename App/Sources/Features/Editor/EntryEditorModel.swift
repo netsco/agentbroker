@@ -175,7 +175,11 @@ final class EntryEditorModel: ObservableObject {
 
         // Basic (CAddEdit_Basic::OnApply)
         if ed.title.isEmpty { return fail(L("This entry must have a title."), .basic) }
-        if pw.isEmpty { return fail(L("This entry must have a password."), .basic) }
+        // A GitHub App token source keeps its credential in the Private Key field instead.
+        func field(_ n: String) -> String? { ed.customFields.first { $0.name.caseInsensitiveCompare(n) == .orderedSame }?.value }
+        let keyElsewhere = field(TokenSource.fieldName).map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() } == TokenProvider.githubApp.rawValue
+            && ed.customFields.contains { $0.name.caseInsensitiveCompare("Private Key") == .orderedSame && $0.value.contains("PRIVATE KEY-----") }
+        if pw.isEmpty && !keyElsewhere { return fail(L("This entry must have a password."), .basic) }
         if ed.group.hasPrefix(".") { return fail(L("A dot cannot be used as the first character of the Group field."), .basic) }
         if !showPassword && pw != confirm { return fail(L("The entered passwords do not match.  Please re-enter."), .basic) }
         if db.entries.contains(where: { $0.uuid != original.uuid && $0.group == ed.group && $0.title == ed.title && $0.username == ed.username }) {

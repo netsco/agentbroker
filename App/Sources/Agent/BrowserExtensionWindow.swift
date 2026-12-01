@@ -67,10 +67,10 @@ private struct BrowserExtensionView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(on ? L("The browser extension is on") : L("The browser extension is off")).font(.headline)
                         Text(on ? L("AgentBroker answers requests from the extension.") : L("Turn it on before installing the extension."))
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.callout).foregroundStyle(.secondary)
                         ForEach(BrowserExtensionSetup.lastFailures, id: \.self) { f in
                             Text(String(format: L("Couldn't set up %@. Switch off and on to retry."), f))
-                                .font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                                .font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     Spacer()
@@ -79,7 +79,7 @@ private struct BrowserExtensionView: View {
                 }
                 .padding(6)
             }
-            if !error.isEmpty { Text(error).foregroundStyle(.red).font(.caption) }
+            if !error.isEmpty { Text(error).foregroundStyle(.red).font(.callout) }
 
             Picker("", selection: $browser) {
                 ForEach(guides) { g in Text(g.id).tag(g.id) }
@@ -152,7 +152,7 @@ private struct BrowserExtensionView: View {
     }
 
     private func note(_ text: String) -> some View {
-        Label { Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+        Label { Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             icon: { Image(systemName: "info.circle").foregroundStyle(.secondary) }
             .padding(.top, 4)
     }

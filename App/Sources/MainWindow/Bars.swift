@@ -43,7 +43,7 @@ final class FindBar: NSView, NSSearchFieldDelegate {
             b.bezelStyle = .texturedRounded; b.toolTip = L(tip); return b
         }
         countLabel.textColor = .secondaryLabelColor
-        countLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        countLabel.font = .systemFont(ofSize: 12)
         let stack = NSStackView(views: [
             btn("xmark", "Close", #selector(close)), field,
             btn("chevron.up", "Find Previous", #selector(prev)), btn("chevron.down", "Find Next", #selector(next)),
@@ -179,7 +179,7 @@ final class StatusBar: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        for l in [action, modified, count] { l.font = .systemFont(ofSize: NSFont.smallSystemFontSize); l.textColor = .secondaryLabelColor }
+        for l in [action, modified, count] { l.font = .systemFont(ofSize: 12); l.textColor = .secondaryLabelColor }
         mode.bezelStyle = .inline; mode.controlSize = .small; mode.target = self; mode.action = #selector(toggleMode)
         mode.toolTip = L("Click to change between read-only and read/write")
         filter.bezelStyle = .inline; filter.controlSize = .small; filter.target = self; filter.action = #selector(clearFilter)
