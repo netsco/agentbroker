@@ -84,7 +84,7 @@ struct ShortcutEditorView: View {
                     row(L("Any field last changed on:"), entry.modified)
                     GridRow {
                         Text(L("Entry Unique ID:")).gridColumnAlignment(.trailing).foregroundStyle(.secondary)
-                        Text(entry.uuid.uuidString.lowercased()).font(.caption.monospaced()).textSelection(.enabled)
+                        Text(entry.uuid.uuidString.lowercased()).font(.callout.monospaced()).textSelection(.enabled)
                     }
                 }
                 .padding(4).frame(maxWidth: .infinity, alignment: .leading)

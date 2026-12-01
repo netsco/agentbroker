@@ -153,7 +153,7 @@ struct MasterPasswordView: View {
                         fileLabel(DatabaseNames.name(for: url), url)
                         if let requester {
                             Label(String(format: L("Requested by %@"), requester), systemImage: "arrow.down.left.circle")
-                                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                .font(.callout).foregroundStyle(.secondary).lineLimit(2)
                         }
                     case .create(let url): fileLabel(url.lastPathComponent, url)
                     case .unlock(let name, let url): fileLabel(name, url)
@@ -190,7 +190,7 @@ struct MasterPasswordView: View {
                         Toggle(isOn: $remember) {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(L("Remember in Keychain"))
-                                Text(SavedUnlock.rememberDetail).font(.caption).foregroundStyle(.secondary)
+                                Text(SavedUnlock.rememberDetail).font(.callout).foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -200,8 +200,8 @@ struct MasterPasswordView: View {
             }
 
             yubiControls
-            if capsLock { Label(L("Caps Lock is on"), systemImage: "capslock.fill").foregroundStyle(.orange).font(.caption) }
-            if !warning.isEmpty { Text(warning).foregroundStyle(.red).font(.caption).fixedSize(horizontal: false, vertical: true) }
+            if capsLock { Label(L("Caps Lock is on"), systemImage: "capslock.fill").foregroundStyle(.orange).font(.callout) }
+            if !warning.isEmpty { Text(warning).foregroundStyle(.red).font(.callout).fixedSize(horizontal: false, vertical: true) }
 
             HStack(spacing: 8) {
                 if case .open = mode {

@@ -327,9 +327,9 @@ final class TreeCell: NSTableCellView {
         title.lineBreakMode = .byTruncatingTail
         title.delegate = owner; title.target = owner; title.action = #selector(MainWindowController.cellEdited(_:))
         subtitle.lineBreakMode = .byTruncatingTail
-        subtitle.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        subtitle.font = .systemFont(ofSize: 12)
         subtitle.textColor = .secondaryLabelColor
-        badge.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize - 1, weight: .medium)
+        badge.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         badge.textColor = .secondaryLabelColor
         textField = title
         badgeBG.wantsLayer = true

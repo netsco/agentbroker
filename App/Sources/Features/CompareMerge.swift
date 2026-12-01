@@ -250,7 +250,7 @@ struct AdvancedView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(action.advancedTitle).font(.headline)
-            Text(action.prompt + " " + fileName).font(.caption).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
+            Text(action.prompt + " " + fileName).font(.callout).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
             GroupBox {
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle(L("Restrict to a subset of entries:"), isOn: $values.subsetOn)
@@ -279,9 +279,9 @@ struct AdvancedView: View {
             }
             if action == .synchronize {
                 Text(L("WARNING: If you continue, fields will be updated in entries in your existing database from your selected input database."))
-                    .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
-            if !message.isEmpty { Text(message).foregroundStyle(.red).font(.caption) }
+            if !message.isEmpty { Text(message).foregroundStyle(.red).font(.callout) }
             HStack {
                 Button(L("Help")) { HelpSupport.open() }
                 Button(L("Reset")) { values = AdvancedValues.defaults(for: action) }
@@ -505,7 +505,7 @@ struct CompareResultsView: View {
                 GridRow { Text(L("Comparison Database:")); Text(model.otherURL.path).lineLimit(1).truncationMode(.middle) }
             }
             Toggle(L("Show entries with identical compared fields (Note: Unknown fields were not compared.)"), isOn: $model.showIdentical)
-            Text(L("Right-click on a row for additional functions")).font(.caption).foregroundStyle(.secondary)
+            Text(L("Right-click on a row for additional functions")).font(.callout).foregroundStyle(.secondary)
             Table(model.rows, selection: $model.selection) {
                 TableColumn(L("Original")) { Text($0.original) }.width(60)
                 TableColumn(L("Comparison")) { Text($0.comparison) }.width(75)
@@ -520,7 +520,7 @@ struct CompareResultsView: View {
                 if let r = model.rows(for: ids).first { model.view(r, comparison: r.item.uuid0 == nil) }
             }
             HStack {
-                Text(model.status).font(.caption)
+                Text(model.status).font(.callout)
                 Spacer()
                 Button(L("Copy all entries to Original")) { model.copyToOriginal(targets) }
                     .disabled(model.session.isReadOnly)

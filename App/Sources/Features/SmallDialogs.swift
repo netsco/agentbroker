@@ -32,7 +32,7 @@ struct AuthCodeView: View {
                             .stroke(left <= 5 ? Color.red : Color.accentColor, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                             .rotationEffect(.degrees(-90))
                             .animation(.linear(duration: 1), value: left)
-                        Text("\(left)").font(.caption.monospacedDigit())
+                        Text("\(left)").font(.callout.monospacedDigit())
                     }
                     .frame(width: 38, height: 38)
                     Text(code.map(Self.grouped) ?? L("Invalid authenticator secret"))
@@ -45,7 +45,7 @@ struct AuthCodeView: View {
                     .help(L("Copy authentication code to clipboard"))
                 }
             }
-            if copied { Text(L("Authentication code copied")).font(.caption).foregroundStyle(.secondary) }
+            if copied { Text(L("Authentication code copied")).font(.callout).foregroundStyle(.secondary) }
             HStack {
                 Spacer()
                 Button(L("Close"), action: close).keyboardShortcut(.defaultAction)
@@ -323,7 +323,7 @@ struct GeneratorView: View {
                 .help(L("Click to copy generated password to clipboard"))
             }
             EditorStrengthMeter(password: password)
-            Text(message).font(.caption).foregroundStyle(.secondary)
+            Text(message).font(.callout).foregroundStyle(.secondary)
         }
         .padding(16).frame(width: 460)
     }
@@ -436,7 +436,7 @@ struct PolicyManagerView: View {
                             Button(L("Generate")) { generate() }.disabled(selectedPolicy == nil)
                                 .help(L("Generate Password using selected Password Policy"))
                             HStack(spacing: 4) {
-                                TextField("", text: .constant(testPassword)).font(.caption.monospaced()).frame(width: 130)
+                                TextField("", text: .constant(testPassword)).font(.callout.monospaced()).frame(width: 130)
                                 Button {
                                     Clipboard.shared.copy(testPassword, sensitive: true, action: L("Password copied to clipboard"),
                                                           excludeFromHistory: session.prefs.bool("ExcludeFromClipboardHistory"))
@@ -583,7 +583,7 @@ struct PolicyEditorDialog: View {
                 } label: { Image(systemName: "doc.on.doc") }
                 .disabled(password.isEmpty)
             }
-            if !message.isEmpty { Text(message).font(.caption) }
+            if !message.isEmpty { Text(message).font(.callout) }
             HStack {
                 Spacer()
                 if readOnly {

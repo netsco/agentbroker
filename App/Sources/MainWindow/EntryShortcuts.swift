@@ -90,7 +90,7 @@ struct EntryShortcutRecorder: View {
                 Button(recording ? L("Cancel") : L("Record…")) { recording ? stop() : start() }.disabled(disabled)
                 Button(L("Clear")) { value = 0; warning = "" }.disabled(disabled || value == 0)
             }
-            if !warning.isEmpty { Text(warning).font(.caption).foregroundStyle(.orange) }
+            if !warning.isEmpty { Text(warning).font(.callout).foregroundStyle(.orange) }
         }
         .onDisappear { stop() }
     }

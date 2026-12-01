@@ -115,13 +115,13 @@ struct AgentEntryPickerView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(String(format: L("An AI agent asked for “%@”"), service)).font(.headline)
                     Text(String(format: L("%@ from %@. No entry agents may use matches it: choose the one it means, or Cancel."), what, requester))
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
             HStack(spacing: 6) {
                 if let c = databaseColour { Circle().fill(c).frame(width: 9, height: 9) }
-                Text(database).font(.caption)
-                if let reason, !reason.isEmpty { Text("· “\(reason)”").font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                Text(database).font(.callout)
+                if let reason, !reason.isEmpty { Text("· “\(reason)”").font(.callout).foregroundStyle(.secondary).lineLimit(1) }
             }
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -153,7 +153,7 @@ struct AgentEntryPickerView: View {
             Toggle(L("Let agents use this entry from now on"), isOn: $remember).font(.callout)
                 .help(L("Adds it to the entries agents may request (Options › AI Agents), once the request is approved."))
             HStack {
-                Text(L("You'll still be asked to approve the request.")).font(.caption).foregroundStyle(.secondary)
+                Text(L("You'll still be asked to approve the request.")).font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 Button(L("Cancel")) { done(nil) }.keyboardShortcut(.cancelAction)
                 Button(L("Choose")) { pick(list) }.keyboardShortcut(.defaultAction).disabled(list.isEmpty)
@@ -176,7 +176,7 @@ struct AgentEntryPickerView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(e.label).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
                 Text(e.detail)
-                    .font(.caption).foregroundStyle(selected ? .white.opacity(0.85) : .secondary).lineLimit(1)
+                    .font(.callout).foregroundStyle(selected ? .white.opacity(0.85) : .secondary).lineLimit(1)
             }
             Spacer()
         }

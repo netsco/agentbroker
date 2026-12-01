@@ -236,7 +236,7 @@ struct QuickFindView: View {
             HStack(spacing: 14) {
                 hint("↩", L("Password")); hint("⇧↩", L("Username")); hint("⌥↩", L("Code")); hint("⌘O", L("Open URL")); hint("⌘↩", L("Show"))
                 Spacer()
-                if !model.notice.isEmpty { Text(model.notice).font(.caption).foregroundStyle(.orange) }
+                if !model.notice.isEmpty { Text(model.notice).font(.callout).foregroundStyle(.orange) }
             }
             .padding(.horizontal, 16).padding(.vertical, 8)
         }
@@ -255,7 +255,7 @@ struct QuickFindView: View {
                     let tint = DatabaseColours.colour(for: s.url).color ?? Color.accentColor
                     Button { model.toggle(s) } label: {
                         Label(QuickFind.label(for: s.url, name: s.displayName, alwaysFolder: true), systemImage: on ? "checkmark.circle.fill" : "circle")
-                            .font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 3)
+                            .font(.callout.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 3)
                             .background(Capsule().fill(on ? tint.opacity(0.18) : Color.secondary.opacity(0.10)))
                             .foregroundStyle(on ? tint : Color.secondary)
                     }
@@ -264,7 +264,7 @@ struct QuickFindView: View {
                 ForEach(AppController.knownClosed, id: \.url) { d in
                     Button { model.openOnDemand([d]) } label: {
                         Label(DatabaseNames.name(for: d.url), systemImage: "lock.fill")
-                            .font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 3)
+                            .font(.callout.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 3)
                             .background(Capsule().strokeBorder(Color.secondary.opacity(0.35)))
                             .foregroundStyle(.secondary)
                     }
@@ -311,7 +311,7 @@ struct QuickFindView: View {
                     ScrollView {
                         LazyVStack(spacing: 2) {
                             if model.query.isEmpty {
-                                Text(L("Recent")).font(.caption).foregroundStyle(.secondary)
+                                Text(L("Recent")).font(.callout).foregroundStyle(.secondary)
                                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.top, 6)
                             }
                             ForEach(Array(hits.enumerated()), id: \.element.id) { i, h in
@@ -342,12 +342,12 @@ struct QuickFindView: View {
                 Text(h.entry.group.isEmpty ? h.entry.title : h.entry.group.replacingOccurrences(of: ".", with: " › ") + " › " + h.entry.title)
                     .font(.system(size: 14, weight: .medium)).lineLimit(1)
                 Text([h.resolved.username, AutoFillShared.host(h.resolved.url) ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(selected ? .white.opacity(0.85) : .secondary).lineLimit(1)
+                    .font(.callout).foregroundStyle(selected ? .white.opacity(0.85) : .secondary).lineLimit(1)
             }
             Spacer()
             if model.unlocked.count > 1 {
                 Text(QuickFind.label(for: h.session.url, name: h.session.displayName))
-                    .font(.caption.weight(.medium)).lineLimit(1)
+                    .font(.callout.weight(.medium)).lineLimit(1)
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(Capsule().fill(selected ? Color.white.opacity(0.22) : Color.secondary.opacity(0.15)))
                     .foregroundStyle(selected ? Color.white : Color.secondary)
@@ -363,9 +363,9 @@ struct QuickFindView: View {
 
     private func hint(_ key: String, _ label: String) -> some View {
         HStack(spacing: 4) {
-            Text(key).font(.caption.monospaced()).padding(.horizontal, 4).padding(.vertical, 1)
+            Text(key).font(.callout.monospaced()).padding(.horizontal, 4).padding(.vertical, 1)
                 .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.08)))
-            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(label).font(.callout).foregroundStyle(.secondary)
         }
     }
 }

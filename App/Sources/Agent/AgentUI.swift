@@ -166,14 +166,14 @@ struct AgentRequestView: View {
                          : peer.isBrowserHost ? String(format: L("AgentBroker extension in %@"), peer.browserName ?? "")
                          : (peer.isOurAutoFillExtension ? L("AgentBroker AutoFill")
                             : String(format: L("Unverified program: %@"), URL(fileURLWithPath: peer.executable).lastPathComponent)))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.callout).foregroundStyle(.secondary)
                 }
             }
             GroupBox {
                 VStack(alignment: .leading, spacing: 6) {
                     if let c = databaseColour {
                         HStack(alignment: .firstTextBaseline) {
-                            Text(L("Database")).font(.caption).foregroundStyle(.secondary).frame(width: 150, alignment: .trailing)
+                            Text(L("Database")).font(.callout).foregroundStyle(.secondary).frame(width: 190, alignment: .trailing)
                             Circle().fill(c).frame(width: 9, height: 9)
                             Text(database).font(.callout)
                         }
@@ -207,7 +207,7 @@ struct AgentRequestView: View {
                  : (mode == .autofill
                     ? L("The username and password will be filled into the page or app that asked. Check the website is the one you expect.")
                     : L("The secrets go only into the command's environment; the agent sees its output with the values redacted. Check the command: it could send the secrets elsewhere.")))
-                .font(.caption).foregroundStyle(mode == .reveal ? .orange : .secondary).fixedSize(horizontal: false, vertical: true)
+                .font(.callout).foregroundStyle(mode == .reveal ? .orange : .secondary).fixedSize(horizontal: false, vertical: true)
             if grantsAllowed {
                 Toggle(L("Allow this exact command again for 15 minutes without asking"), isOn: $grant).font(.callout)
             }
@@ -217,14 +217,14 @@ struct AgentRequestView: View {
                 Button(mode == .reveal ? L("Reveal…") : (mode == .autofill ? L("Fill…") : (secondFactor ? L("Allow…") : L("Allow")))) { done(true, grant ? 15 : nil) }
             }
         }
-        .padding(20).frame(width: 580)
+        .padding(20).frame(width: 640)
     }
 
     func row(_ k: String, _ v: String, mono: Bool = false) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(k).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
-                .fixedSize(horizontal: false, vertical: true).frame(width: 150, alignment: .trailing)
-            Text(v).font(mono ? .caption.monospaced() : .callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            Text(k).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true).frame(width: 190, alignment: .trailing)
+            Text(v).font(mono ? .callout.monospaced() : .callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -380,8 +380,8 @@ private struct AgentSettingsTab: View {
             Section {
                 Toggle(L("Allow AI agents to request secrets (agentbroker-cli and MCP)"), isOn: $enabled)
                     .onChange(of: enabled) { AgentBridge.shared.setEnabled(enabled) }
-                Text(L("Every request must be approved here with Touch ID or your password. Only entries you mark with \"Allow AI Agent Access\" can be requested."))
-                    .font(.caption).foregroundStyle(.secondary)
+                Text(L("Every request must be approved here with Touch ID or your password. Agents can use the entries below; for anything else they ask for, you choose the entry when the request comes in."))
+                    .font(.callout).foregroundStyle(.secondary)
                 Picker(L("Default database for AI agents"), selection: $defaultDB) {
                     Text(L("Ask agents to name one when several are open")).tag("")
                     ForEach(openDatabases, id: \.path) { d in Text(d.name).tag(d.path) }
@@ -404,13 +404,13 @@ private struct AgentSettingsTab: View {
                     .flatMap { s in AgentAccess.allowedEntries(in: s).map { (s, $0) } }
                 if rows.isEmpty {
                     Text(L("None in the open, unlocked databases. Select an entry and choose Edit › Allow AI Agent Access."))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.callout).foregroundStyle(.secondary)
                 }
                 ForEach(rows, id: \.1.uuid) { s, e in
                     HStack {
                         Image(systemName: "key").foregroundStyle(.secondary)
                         Text(e.group.isEmpty ? e.title : e.group + " › " + e.title)
-                        Text(s.displayName).font(.caption).foregroundStyle(.secondary)
+                        Text(s.displayName).font(.callout).foregroundStyle(.secondary)
                         Spacer()
                         Button(L("Remove")) {
                             // Act only on a database that is still open and unlocked (locking
@@ -444,9 +444,9 @@ private struct AgentSettingsTab: View {
                 Section(L("Active grants")) {
                     ForEach(Array(grants.grants.keys), id: \.self) { k in
                         HStack {
-                            Text("\(URL(fileURLWithPath: k.client).lastPathComponent): \(k.command.joined(separator: " "))").font(.caption.monospaced()).lineLimit(1)
+                            Text("\(URL(fileURLWithPath: k.client).lastPathComponent): \(k.command.joined(separator: " "))").font(.callout.monospaced()).lineLimit(1)
                             Spacer()
-                            Text(grants.grants[k].map { Fmt.date($0) } ?? "").font(.caption)
+                            Text(grants.grants[k].map { Fmt.date($0) } ?? "").font(.callout)
                             Button(L("Revoke")) { grants.revoke(k) }
                         }
                     }
@@ -479,12 +479,12 @@ private struct AgentClientsTab: View {
         Form {
             Section {
                 Text(L("The agentbroker skill teaches coding agents to get credentials from AgentBroker: injected into commands by default, passed as files through pipes instead of temporary files, short-lived tokens from token sources, and revealed only as a last resort. It can also check the access log. You still approve every request."))
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 ForEach(ClaudeSkillInstaller.Client.allCases) { c in skillRow(c) }
             } header: { Text(L("Skill")) }
             Section(L("MCP server")) {
                 Text(L("Tools: list_services, run_with_secrets (inject; files through pipes; short-lived tokens from token sources), read_activity (the access log) and reveal_secret."))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(.secondary)
                 commandRow("Claude Code", "claude mcp add agentbroker -- \(ClaudeSkillInstaller.shellQuote(cli)) mcp")
                 commandRow("Codex", "codex mcp add agentbroker -- \(ClaudeSkillInstaller.shellQuote(cli)) mcp")
                 LabeledContent(L("Other clients")) { Button(L("Copy MCP Config")) { AgentInstall.copyMCPConfig() } }
@@ -503,7 +503,7 @@ private struct AgentClientsTab: View {
         let st = states[c] ?? .notInstalled
         LabeledContent {
             HStack(spacing: 8) {
-                if let m = message[c], !m.isEmpty { Text(m).font(.caption).foregroundStyle(.secondary) }
+                if let m = message[c], !m.isEmpty { Text(m).font(.callout).foregroundStyle(.secondary) }
                 switch st {
                 case .notInstalled: Button(L("Install")) { act(c) { try ClaudeSkillInstaller.install(c) } done: { L("Installed; new sessions pick it up.") } }
                 case .outdated: Button(L("Update")) { act(c) { try ClaudeSkillInstaller.install(c) } done: { L("Updated.") } }
@@ -523,8 +523,8 @@ private struct AgentClientsTab: View {
                     case .upToDate: Text(L("Installed and up to date")).foregroundStyle(.green)
                     case .outdated: Text(L("An older or edited version is installed")).foregroundStyle(.orange)
                     }
-                }.font(.caption)
-                Text(("~/" + c.folder + "/" + ClaudeSkillInstaller.skillName)).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                }.font(.callout)
+                Text(("~/" + c.folder + "/" + ClaudeSkillInstaller.skillName)).font(.callout.monospaced()).foregroundStyle(.secondary)
             }
         }
     }
@@ -532,7 +532,7 @@ private struct AgentClientsTab: View {
     private func commandRow(_ label: String, _ command: String) -> some View {
         LabeledContent(label) {
             HStack {
-                Text(command).font(.caption.monospaced()).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                Text(command).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                 Button(copied == command ? L("Copied") : L("Copy")) {
                     NSPasteboard.general.clearContents(); NSPasteboard.general.setString(command, forType: .string); copied = command
                 }

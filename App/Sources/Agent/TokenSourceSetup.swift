@@ -166,7 +166,7 @@ struct TokenSourceSetupView: View {
                 TextField(L("Owner"), text: $draft.owner, prompt: Text(L("user or organisation")))
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L("Private key (.pem)"))
-                    TextEditor(text: $draft.secret).font(.caption.monospaced()).frame(height: 70)
+                    TextEditor(text: $draft.secret).font(.callout.monospaced()).frame(height: 70)
                     Button(L("Choose .pem File…")) { choosePEM() }
                 }
             } header: { Text(L("GitHub App")) } footer: { requirementsView }
@@ -387,7 +387,7 @@ struct CloudflareZonePicker: View {
                     Toggle(isOn: Binding(get: { isOn(z) }, set: { set(z, $0) })) {
                         VStack(alignment: .leading, spacing: 0) {
                             Text(z.name)
-                            Text(z.zoneID).font(.caption.monospaced()).foregroundStyle(.secondary)
+                            Text(z.zoneID).font(.callout.monospaced()).foregroundStyle(.secondary)
                         }
                     }
                 }

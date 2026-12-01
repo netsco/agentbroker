@@ -128,7 +128,7 @@ struct YubiKeyRow: View {
                 .disabled(!monitor.present || challenge.busy || !enabled)
                 if challenge.busy { ProgressView().controlSize(.small) }
                 Text(status)
-                    .font(.caption)
+                    .font(.callout)
                     .foregroundStyle(challenge.isError ? .red : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

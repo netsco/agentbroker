@@ -99,7 +99,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         outline.autosaveExpandedItems = false
         outline.style = .inset
         outline.rowSizeStyle = .custom
-        outline.rowHeight = 32
+        outline.rowHeight = 36
         outline.intercellSpacing = NSSize(width: 6, height: 2)
         outline.floatsGroupRows = false
         outline.dataSource = self
@@ -479,7 +479,7 @@ struct V4Banner: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(L("Password Safe V4 database (experimental format) — opened read-only")).font(.callout.weight(.semibold))
                 Text(L("To edit it, convert it to a standard V3 database. Attachments are kept; the V4 file is left unchanged."))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
             Button(L("Convert to V3…"), action: convert).controlSize(.regular)
