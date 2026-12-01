@@ -36,8 +36,18 @@ nonisolated struct AuditRecord: Codable, Identifiable, Hashable, Sendable {
 nonisolated enum AuditLog {
     private static let logger = Logger(subsystem: "app.agentbroker.agent", category: "audit")
 
+    /// A throwaway log, emptied at launch, for screenshot runs (--temporary-access-log): the
+    /// real one holds your own databases' and entries' names.
+    private static let temporaryLog: URL? = {
+        guard CommandLine.arguments.contains("--temporary-access-log") else { return nil }
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent("agentbroker-screenshots-audit.jsonl")
+        try? FileManager.default.removeItem(at: u)
+        return u
+    }()
+
     /// Shared container when the app is signed with an app group; otherwise Application Support.
     static var fileURL: URL {
+        if let t = temporaryLog { return t }
         if let c = AutoFillShared.container { return c.appendingPathComponent("access-audit.jsonl") }
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("AgentBroker", isDirectory: true).appendingPathComponent("agent-audit.jsonl")

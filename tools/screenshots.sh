@@ -8,7 +8,8 @@
 #
 # Your prefs are exported first and always imported back (even on failure or Ctrl-C), and
 # recent files and the last session are emptied for the run so no real database paths
-# appear in a screenshot. It checks afterwards that your recent files came back.
+# appear in a screenshot. The app runs with a temporary, empty access log
+# (--temporary-access-log), so your own requests never show in the log screenshot. It checks afterwards that your recent files came back.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DOMAIN=app.agentbroker.AgentBroker
@@ -43,7 +44,8 @@ defaults write $DOMAIN LastSessionDatabases -array
 defaults write $DOMAIN StartHidden -bool false
 defaults write $DOMAIN ReopenAllDatabases -bool false
 
-for mode in ${@:-light dark}; do
+(( $# )) || set -- light dark   # zsh doesn't split "${@:-light dark}" into two words
+for mode in "$@"; do
   zsh "$ROOT/tools/shots/run.sh" "$mode" || { echo "$mode run failed" >&2; exit 1; }
   pgrep -f "$PROC" >/dev/null && { echo "$mode run left AgentBroker open" >&2; exit 1; }
 done

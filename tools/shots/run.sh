@@ -17,7 +17,7 @@ defaults write app.agentbroker.AgentBroker DisplayMode -int $DM
 defaults write app.agentbroker.AgentBroker DatabaseColours -dict-add "/Users/Shared/AgentBroker Demo/Demo.psafe3" blue "/Users/Shared/AgentBroker Demo/Work.psafe3" green
 defaults write app.agentbroker.AgentBroker DatabaseNames -dict-add "/Users/Shared/AgentBroker Demo/Demo.psafe3" Demo "/Users/Shared/AgentBroker Demo/Work.psafe3" Work
 defaults write app.agentbroker.AgentBroker "NSSplitView Subview Frames AgentBrokerSplit" -array "0.000000, 0.000000, 640.000000, 678.000000, NO, NO" "641.000000, 0.000000, 479.000000, 678.000000, NO, NO"
-open -a /Applications/AgentBroker.app --args --allow-screen-capture /Users/Shared/AgentBroker\ Demo/Demo.psafe3
+open -a /Applications/AgentBroker.app --args --allow-screen-capture --temporary-access-log /Users/Shared/AgentBroker\ Demo/Demo.psafe3
 d 3; osascript -e 'tell application "AgentBroker" to activate'; d 0.5
 cap 01-unlock any
 esc; d 1.2; cap 00-start any
