@@ -99,8 +99,12 @@ and lifetime. Rules:
 
 ## HTTP proxy: the agent calls the API, AgentBroker adds the credential
 
-Give an entry a **Proxy URL** custom field (https, e.g. `https://api.github.com`; plain http
-only to this Mac), and its password as the credential. Optional fields:
+Create one from Manage › AI Agents… › Access › **New Proxy Entry…**: the API's address, how the
+credential is sent (Bearer token, username and password, an API-key header or a custom header),
+the methods and paths agents may use, and **Test**, which calls the API once with the
+credential. Edit on a proxy entry opens the same sheet. Underneath, the entry has a **Proxy URL**
+custom field (https, e.g. `https://api.github.com`; plain http only to this Mac), and its
+password as the credential. Optional fields:
 
 | Field | Default | |
 |---|---|---|

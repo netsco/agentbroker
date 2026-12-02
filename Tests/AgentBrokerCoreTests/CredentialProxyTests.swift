@@ -170,3 +170,61 @@ import Testing
         }
     }
 }
+
+@Suite struct ProxyDraftTests {
+    func draft() -> ProxyDraft {
+        var d = ProxyDraft()
+        d.title = "GitHub API"; d.proxyURL = "https://api.github.com"; d.secret = "tok"
+        d.methods = ["GET", "POST"]; d.paths = "repos/acme/**, /user"
+        return d
+    }
+
+    @Test func writesTheProxyFields() throws {
+        let e = draft().entry()
+        let c = try ProxyConfig(entry: e)
+        #expect(c.base.absoluteString == "https://api.github.com" && c.methods == ["GET", "POST"] && c.paths == ["/repos/acme/**", "/user"])
+        #expect(c.headerValue(username: "", password: "tok") == "Bearer tok")
+        #expect(draft().problems.isEmpty)
+    }
+
+    @Test func presetsRoundTrip() throws {
+        for auth in ProxyDraft.Auth.allCases {
+            var d = draft(); d.auth = auth; d.username = "u"; d.keyHeader = "X-Api-Key"; d.customHeader = "Authorization: token {password}"
+            let saved = d.entry()
+            let back = try #require(ProxyDraft(entry: saved))
+            #expect(back.auth == auth && back.header == d.header && back.methods == d.methods && back.paths == "/repos/acme/**, /user")
+            #expect(back.entry(updating: saved) == saved)
+        }
+        var all = draft(); all.paths = ""
+        #expect(try #require(ProxyDraft(entry: all.entry())).paths == "")
+    }
+
+    @Test func problems() {
+        var d = ProxyDraft()
+        let p = d.problems.joined(separator: "\n")
+        #expect(p.contains("token") && p.contains("Proxy URL"))
+        d = draft(); d.proxyURL = "http://api.example.com"; #expect(d.problems.contains { $0.contains("https") })
+        d = draft(); d.auth = .basic; #expect(d.problems.contains { $0.contains("username") })
+        d = draft(); d.auth = .custom; d.customHeader = "X-Thing: fixed"; #expect(d.problems.contains { $0.contains("{password}") })
+        d = draft(); d.methods = []; #expect(d.problems.contains { $0.contains("method") })
+    }
+
+    @Test func editingKeepsOtherFields() throws {
+        var old = draft().entry()
+        old.customFields.append(CustomField(name: "Comment", value: "keep"))
+        var d = try #require(ProxyDraft(entry: old))
+        d.methods = ["GET"]
+        let e = d.entry(updating: old)
+        #expect(e.uuid == old.uuid && e.customFields.contains { $0.name == "Comment" } && e.customFields.first { $0.name == "Proxy Methods" }?.value == "GET")
+    }
+
+    @Test func testCallsTheAPIWithTheCredential() async throws {
+        let http = FakeHTTP { _ in (200, [:] as [String: Any]) }
+        let r = try await draft().test(path: "/user", http: http)
+        #expect(r.ok && http.sent.first?.value(forHTTPHeaderField: "Authorization") == "Bearer tok")
+        #expect(http.sent.first?.url?.absoluteString == "https://api.github.com/user")
+        let refused = try await draft().test(path: "/user", http: FakeHTTP { _ in (401, [:] as [String: Any]) })
+        #expect(!refused.ok && refused.message.contains("refused"))
+        await #expect(throws: ProxyError.self) { try await draft().test(path: "/admin", http: http) }
+    }
+}

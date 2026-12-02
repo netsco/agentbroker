@@ -223,6 +223,14 @@ extension MainWindowController: NSMenuItemValidation, NSMenuDelegate, NSToolbarI
         }
         let readOnly = session.isReadOnly || e.isProtected
         // Token sources open in their guided sheet, which can hand over to the full editor.
+        // Proxy entries likewise.
+        if !readOnly, ProxyConfig.isProxy(e), editProxyEntry(e, allFields: { [weak self] in
+            guard let self, let now = self.session.db.entries.first(where: { $0.uuid == e.uuid }) else { return }
+            self.editEntryInFull(now)
+        }) {
+            session.noteAccess(e.uuid)
+            return
+        }
         if !readOnly, TokenSource.isTokenSource(e), editTokenSource(e, allFields: { [weak self] in
             guard let self, let now = self.session.db.entries.first(where: { $0.uuid == e.uuid }) else { return }
             self.editEntryInFull(now)

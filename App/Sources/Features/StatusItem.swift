@@ -63,26 +63,23 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     private func refreshIcon() {
         guard let button = item?.button else { return }
-        let symbol: String, tip: String
+        // The app icon's shield and keyhole, coloured like Password Safe's tray icon: green and
+        // solid when everything is locked, a red outline when a database is open, and the menu
+        // bar's own (dimmed) colour when none is open at all.
+        let solid: Bool, colour: NSColor?, tip: String
         if windows.isEmpty {
-            symbol = "key"; tip = L("AgentBroker") + " — " + L("No database open")
+            solid = false; colour = nil; tip = L("AgentBroker") + " — " + L("No database open")
         } else if windows.allSatisfy({ $0.session.isLocked }) {
-            symbol = "lock.fill"; tip = L("AgentBroker") + " — " + L("Locked") + ": " + names
+            solid = true; colour = .systemGreen; tip = L("AgentBroker") + " — " + L("Locked") + ": " + names
         } else {
-            symbol = "lock.open.fill"; tip = L("AgentBroker") + ": " + names
+            solid = false; colour = .systemRed; tip = L("AgentBroker") + ": " + names
         }
         // Database ID of the frontmost database, superimposed like upstream's tray icon.
         let front = (NSApp.keyWindow?.windowController as? MainWindowController) ?? windows.first
         let id = front?.session.databaseID ?? 0
-        let base = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
-        if id > 0, let base {
-            button.image = Self.badged(base, id: id, locked: front?.session.isLocked ?? false)
-            button.toolTip = tip
-        } else {
-            base?.isTemplate = true
-            button.image = base
-            button.toolTip = tip
-        }
+        let base = Self.shield(solid: solid, colour: colour, description: tip)
+        button.image = id > 0 ? Self.badged(base, id: id, colour: colour) : base
+        button.toolTip = tip
         button.appearsDisabled = windows.isEmpty
     }
 
@@ -90,27 +87,58 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         windows.map { ($0.session.databaseID > 0 ? "[\($0.session.databaseID)] " : "") + $0.session.displayName }.joined(separator: ", ")
     }
 
-    /// Icon with the ID drawn over it (locked: red text, unlocked: accent), like upstream's colours.
-    static func badged(_ symbol: NSImage, id: Int, locked: Bool) -> NSImage {
+    /// A shield with a keyhole (as in the app icon), 14×16 pt: in `colour`, or a template image
+    /// (drawn in the menu bar's own colour) when nil.
+    static func shield(solid: Bool, colour: NSColor?, description: String) -> NSImage {
+        let img = NSImage(size: NSSize(width: 14, height: 16), flipped: true) { r in
+            // The icon's shield (x 240–784, y 158–840 of 1024) fitted to the image, line inside it.
+            let sx = (r.width - 1.6) / 544, sy = (r.height - 1.6) / 682
+            func P(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: 0.8 + (x - 240) * sx, y: 0.8 + (y - 158) * sy) }
+            let sh = NSBezierPath()
+            sh.move(to: P(240, 222))
+            sh.curve(to: P(784, 222), controlPoint1: P(421, 179), controlPoint2: P(603, 179))
+            sh.line(to: P(784, 518))
+            sh.curve(to: P(512, 840), controlPoint1: P(784, 685), controlPoint2: P(693, 792))
+            sh.curve(to: P(240, 518), controlPoint1: P(331, 792), controlPoint2: P(240, 685))
+            sh.close()
+            // Keyhole: a round top and a tapered slot.
+            let kh = NSBezierPath(ovalIn: NSRect(x: r.midX - 2.1, y: r.height * 0.27, width: 4.2, height: 4.2))
+            let slot = NSBezierPath()
+            slot.move(to: NSPoint(x: r.midX - 1.0, y: r.height * 0.27 + 3.2))
+            slot.line(to: NSPoint(x: r.midX + 1.0, y: r.height * 0.27 + 3.2))
+            slot.line(to: NSPoint(x: r.midX + 1.6, y: r.height * 0.70))
+            slot.line(to: NSPoint(x: r.midX - 1.6, y: r.height * 0.70))
+            slot.close()
+            (colour ?? .black).set()
+            if solid {
+                sh.fill()
+                NSGraphicsContext.current?.compositingOperation = .destinationOut
+                kh.fill(); slot.fill()
+            } else {
+                sh.lineWidth = 1.4; sh.lineJoinStyle = .round; sh.stroke()
+                kh.fill(); slot.fill()
+            }
+            return true
+        }
+        img.isTemplate = colour == nil
+        img.accessibilityDescription = description
+        return img
+    }
+
+    /// The icon with the database ID beside it, in the icon's colour.
+    static func badged(_ shield: NSImage, id: Int, colour: NSColor?) -> NSImage {
         let size = NSSize(width: 22, height: 18)
         let img = NSImage(size: size, flipped: false) { r in
-            let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
-            let sym = symbol.withSymbolConfiguration(cfg) ?? symbol
-            let tint = NSColor.black
-            let tinted = NSImage(size: sym.size, flipped: false) { rr in
-                sym.draw(in: rr); tint.set(); rr.fill(using: .sourceAtop); return true
-            }
-            tinted.draw(in: NSRect(x: 0, y: (r.height - sym.size.height) / 2, width: sym.size.width, height: sym.size.height))
+            shield.draw(in: NSRect(x: 0, y: (r.height - shield.size.height) / 2, width: shield.size.width, height: shield.size.height))
             let text = "\(id)" as NSString
             let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10, weight: .heavy),
-                                                        .foregroundColor: NSColor.black]
+                                                        .foregroundColor: colour ?? NSColor.black]
             let ts = text.size(withAttributes: attrs)
             text.draw(at: NSPoint(x: r.width - ts.width, y: 0), withAttributes: attrs)
             return true
         }
-        // A template image, like every other menu-bar icon: macOS draws it in the menu bar's
-        // own colour (light or dark, highlighted or not).
-        img.isTemplate = true
+        // With no colour, a template image: macOS draws it in the menu bar's own colour.
+        img.isTemplate = colour == nil
         return img
     }
 
