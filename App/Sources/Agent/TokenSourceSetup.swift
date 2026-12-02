@@ -2,16 +2,21 @@ import AppKit
 import SwiftUI
 import AgentBrokerCore
 
-// MARK: - New token source (guided)
+// MARK: - New or edited token source (guided)
 
 /// Asks only for what the provider needs, checks it, can try it for real, and saves an entry
-/// with the reserved field names. Editing later uses the ordinary entry editor.
+/// with the reserved field names. Used to add a source and to edit one; Edit All Fields…
+/// opens the ordinary entry editor instead.
 struct TokenSourceSetupView: View {
     @State var draft: TokenSourceDraft
-    /// Whether an entry with the same Group, Title and Username already exists.
-    let exists: (Entry) -> Bool
-    let save: (Entry) -> Void
+    /// Editing an existing entry (its name is then never renamed for you).
+    var editing = false
+    /// Whether another entry with the same Group, Title and Username already exists.
+    let exists: (TokenSourceDraft) -> Bool
+    let save: (TokenSourceDraft) -> Void
     let cancel: () -> Void
+    /// Editing only: close and open the ordinary entry editor.
+    var allFields: (() -> Void)?
 
     @State private var testing = false
     @State private var testResult: (ok: Bool, text: String)?
@@ -31,7 +36,7 @@ struct TokenSourceSetupView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(String(format: L("New %@ Token Source"), draft.provider.displayName)).font(.headline)
+            Text(String(format: editing ? L("Edit %@ Token Source") : L("New %@ Token Source"), draft.provider.displayName)).font(.headline)
             Text(L("Agents never see this credential. AgentBroker uses it to make a short-lived, narrower token for each approved command, and revokes it afterwards."))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Form {
@@ -63,15 +68,20 @@ struct TokenSourceSetupView: View {
                     .disabled(testing)
                     .help(L("Makes a short-lived token with every allowed permission, then revokes it (GitHub tokens are made for an hour; OAuth 2 needs a Revoke URL to be revoked)."))
                 if testing { ProgressView().controlSize(.small) }
+                if let allFields {
+                    Button(L("Edit All Fields…"), action: allFields)
+                        .help(L("Closes this sheet without saving and opens the full entry editor (username, notes, other fields)."))
+                }
                 Spacer()
                 Button(L("Cancel"), action: cancel).keyboardShortcut(.cancelAction)
                 Button(L("Save")) {
-                    if allProblems.isEmpty { save(draft.entry()) } else { showProblems = true }
+                    if allProblems.isEmpty { save(draft) } else { showProblems = true }
                 }.keyboardShortcut(.defaultAction)
             }
         }
         .padding(20).frame(width: 620)
         .onChange(of: draft) { testResult = nil }
+        .onAppear { if editing { nameEdited = true } }
         // Until you type a name, it follows the zones or repositories chosen.
         .onChange(of: draft.zones.map(\.name)) { if !nameEdited { draft.title = suggestedName } }
         .onChange(of: draft.repositories) { if !nameEdited { draft.title = suggestedName } }
@@ -136,7 +146,7 @@ struct TokenSourceSetupView: View {
     }
 
     private var allProblems: [String] {
-        draft.problems + (exists(draft.entry()) ? [L("An entry with this Group and Title already exists; change the title.")] : [])
+        draft.problems + (exists(draft) ? [L("An entry with this Group and Title already exists; change the title.")] : [])
     }
 
     // MARK: Credential
@@ -263,7 +273,12 @@ struct TokenSourceSetupView: View {
         Task {
             // Only show the result if the form still holds what was tested.
             let r: (Bool, String)
-            do { let t = try await d.test(); r = (t.ok, t.message) }
+            do {
+                let t = try await d.test()
+                r = (t.ok, t.message)
+                // Still alive: retried in the background and at quit like minted tokens.
+                if let left = t.leftover { MintedTokens.shared.track(left, entry: d.title, summary: "setup test") }
+            }
             catch { r = (false, error.localizedDescription) }
             if draft == d { testResult = r }
             testing = false
@@ -284,17 +299,43 @@ extension MainWindowController {
         guard let w = window, !session.isLocked else { return }
         var sheet: EditorSheet?
         sheet = EditorSheet.present(on: w, title: L("New Token Source")) { s in
-            TokenSourceSetupView(draft: TokenSourceDraft(provider: p), exists: { [weak self] e in
-                self?.session.db.entries.contains { $0.group == e.group && $0.title == e.title && $0.username == e.username } ?? false
-            }, save: { [weak self] e in
+            TokenSourceSetupView(draft: TokenSourceDraft(provider: p), exists: { [weak self] d in
+                let e = d.entry()
+                return self?.session.db.entries.contains { $0.group == e.group && $0.title == e.title && $0.username == e.username } ?? false
+            }, save: { [weak self] d in
                 s.close()
                 guard let self, !self.session.isLocked else { return }
+                let e = d.entry()
                 self.session.perform(L("Add Entry"), touched: [e.uuid]) { $0.update(e) }
                 AgentAccess.set(e.uuid, allowed: true, in: self.session)
                 self.reveal(e.uuid)
             }, cancel: { s.close() })
         }
         sheet?.closeOnLock(session) { sheet?.close() }
+    }
+
+    /// The same sheet for an existing token source. False if the entry isn't one it can show
+    /// (the caller then uses the ordinary editor).
+    func editTokenSource(_ old: Entry, allFields: @escaping () -> Void) -> Bool {
+        guard let w = window, !session.isLocked, let draft = TokenSourceDraft(entry: old) else { return false }
+        let uuid = old.uuid
+        var sheet: EditorSheet?
+        sheet = EditorSheet.present(on: w, title: L("Edit Token Source")) { s in
+            TokenSourceSetupView(draft: draft, editing: true, exists: { [weak self] d in
+                let e = d.entry(updating: old)
+                return self?.session.db.entries.contains { $0.uuid != uuid && $0.group == e.group && $0.title == e.title && $0.username == e.username } ?? false
+            }, save: { [weak self] d in
+                s.close()
+                guard let self, !self.session.isLocked,
+                      let current = self.session.db.entries.first(where: { $0.uuid == uuid }) else { return }
+                // Built on the entry as it is now, in case it changed while the sheet was open.
+                let e = d.entry(updating: current)
+                guard e != current else { return }
+                self.session.perform(L("Edit Entry"), touched: [uuid]) { $0.update(e) }
+            }, cancel: { s.close() }, allFields: { s.close(); allFields() })
+        }
+        sheet?.closeOnLock(session) { sheet?.close() }
+        return true
     }
 }
 

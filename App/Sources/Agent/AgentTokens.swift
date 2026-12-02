@@ -131,6 +131,16 @@ final class MintedTokens {
 
     func revokeNow(_ item: Item, why: String) { revoke([item], why: why) }
 
+    /// A token made outside a request (the setup sheet's Test) whose revocation failed: kept
+    /// with the failed revocations, so it's retried every minute and at quit until it expires.
+    func track(_ token: MintedToken, entry: String, summary: String) {
+        guard token.revoke != nil, token.expires > Date() else { return }
+        pending[UUID()] = Item(entry: entry, summary: summary, token: token, session: nil)
+        if sweep == nil {
+            sweep = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in MainActor.assumeIsolated { MintedTokens.shared.tick() } }
+        }
+    }
+
     /// Values of tokens that may still work (for masking them in log reads).
     var liveValues: [String] {
         (groups.values.flatMap(\.items) + pending.values).map(\.token.value).filter { $0.count >= 4 }

@@ -56,8 +56,10 @@ its command finishes** (also when the database locks and at quit; its expiry is 
 Create one from Manage › AI Agents… › **New Token Source**. The setup sheet asks only for what
 the provider needs (for Cloudflare: user or account-owned token, then the Account ID only for
 the latter; zones as name and Zone ID), checks it before saving, and **Test** makes a
-one-minute token with every allowed permission and revokes it. The entry is saved with the
-fields below and allowed for agents; edit it later in the ordinary entry editor.
+one-minute token with every allowed permission and revokes it (if revoking fails, AgentBroker
+keeps retrying until the token expires, and again at quit). The entry is saved with the fields
+below and allowed for agents. **Edit** on a token source opens the same sheet, which keeps the
+entry's username, notes and other fields; **Edit All Fields…** there opens the ordinary editor.
 Configuration is in custom fields, so the file still opens in Password Safe on Windows:
 
 | Field | Meaning |
