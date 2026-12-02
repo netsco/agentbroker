@@ -23,6 +23,7 @@ browser extension for Chrome, Edge, Brave and Firefox.
 |---|---|
 | **Secrets never enter the agent's context** | `agentbroker-cli exec` injects secrets into one command's environment (or through a pipe, for programs that want a file) and redacts them from its output. Nothing is written to disk. |
 | **Short-lived tokens, not stored keys** | Token sources keep a credential that can *create* tokens. Each approved command gets a new token with only the permissions, zones or repositories and minutes it asked for, within limits you set, and it's revoked when the command ends. |
+| **Use, not see** | An HTTP proxy adds an API's credential to each request, an SSH agent signs with keys kept in entries, and a git credential helper signs git in, so agents use credentials without holding them. |
 | **One approval per command** | Everything a command needs (passwords, files and tokens) is listed in one prompt: who is asking, why, the exact command and folder. Allow needs Touch ID or your password. |
 | **You choose what agents can see** | Nothing is available until you turn agent access on and allow individual entries. |
 | **A log of every access** | Every agent request, token mint and revocation, and every AutoFill fill, approved or not, in one access log with no secret values. Agents can read it too (`agentbroker-cli activity`) to check what happened. |
@@ -112,6 +113,7 @@ claude mcp add agentbroker -- "/Applications/AgentBroker.app/Contents/MacOS/agen
 - **Inject by default:** secrets go into the command's environment, and any occurrence in its output is replaced with `[REDACTED:NAME]`. The prompt shows the exact command, the reason given, and the requesting process chain (e.g. `agentbroker-cli ← node ← claude`).
 - **Reveal**, which returns the value to the agent, has its own explicit prompt.
 - **Token sources** (Cloudflare, Linode, GitHub App, OAuth 2): the stored credential is never handed out. The agent gets a new token limited to the permissions, resources and minutes it asked for, within limits set on the entry, and the token is revoked when its command finishes. Create one from Manage › AI Agents… › **New Token Source**.
+- **HTTP proxy, SSH agent and git credential helper**: `exec --proxy` gives a command a local URL that forwards to an entry's API with its credential added, within allowed methods and paths; the SSH agent signs logins and `ssh-keygen -Y sign` with keys kept in entries (the preferred way to use git, over SSH remotes); for HTTPS-only remotes, `agentbroker-cli git-credential` answers an installed git with the login for the remote's exact host, or a 1-hour GitHub App token, and refuses if another credential helper would keep a copy. See [docs/AI-AGENTS.md](docs/AI-AGENTS.md).
 - Everything one command needs (secrets, files and tokens) is approved together in one prompt.
 - `agentbroker-cli activity` (MCP `read_activity`) reads the access log with filters (source, decision, event, entry, text, time), so an agent can check what happened; it can be turned off in AI Agent Access.
 - Optional 15-minute grants are off by default. They apply only to inject mode and only to the exact same client and command, and are cleared on lock, sleep and quit.
@@ -184,6 +186,7 @@ AgentBroker offers to update an installed copy that's out of date.
 - [Browser AutoFill](#browser-autofill) through the system credential provider.
 - [AI agent access](#ai-agent-access) with per-request authorisation.
 - **Token sources** (Cloudflare, Linode, GitHub App, OAuth 2): agents get short-lived, narrowed tokens instead of stored credentials.
+- **HTTP proxy, SSH agent, git credential helper**: the proxy and SSH agent use credentials on the agent's behalf without handing them over; the git helper gives git the login only after checks and Touch ID.
 - An **Access Log** window (Manage › Access Log…) for every fill and agent request, with no secret values.
 - The details pane hides the password, one-time code and notes separately, with a copy button per notes line.
 - **Quick Find** (⌃⌥Space from any app, changeable in Options › Shortcuts): search every unlocked database and copy the password (↩), username (⇧↩) or one-time code (⌥↩), open the URL (⌘O) or show the entry (⌘↩).

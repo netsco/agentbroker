@@ -365,6 +365,13 @@ final class LockTriggers {
 
     func install() {
         let dnc = DistributedNotificationCenter.default()
+        // Whatever the lock settings, a recent unlock no longer counts once you've stepped away.
+        dnc.addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { AgentAuthorization.forgetRecentAuth() }
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { AgentAuthorization.forgetRecentAuth() }
+        }
         dnc.addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { if AppPrefs.shared.bool("LockOnWindowLock") { AppController.shared.lockAll() } }
         }

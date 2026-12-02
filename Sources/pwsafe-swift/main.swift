@@ -157,6 +157,9 @@ func create(_ path: String, _ pass: String, _ jsonPath: String, v4: Bool = false
         e.password = ej["password"] as? String ?? ""
         e.notes = ej["notes"] as? String ?? ""
         e.url = ej["url"] as? String ?? ""
+        if let cf = ej["customFields"] as? [[String: Any]] {
+            e.customFields = cf.map { CustomField(name: $0["name"] as? String ?? "", value: $0["value"] as? String ?? "", sensitive: $0["sensitive"] as? Bool ?? false) }
+        }
         e.email = ej["email"] as? String ?? ""
         e.autotype = ej["autotype"] as? String ?? ""
         e.runCommand = ej["runCommand"] as? String ?? ""

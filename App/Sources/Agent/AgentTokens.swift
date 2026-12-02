@@ -4,18 +4,25 @@ import AgentBrokerCore
 /// An approved request whose tokens are still to be minted.
 struct PendingMint {
     struct Job { let name: String; let entry: String; let source: TokenSource; let token: ResolvedToken }
+    /// A local proxy to open: its URL goes into `name`.
+    struct Proxy { let name: String; let entry: String; let config: ProxyConfig; let header: String; let mask: [String] }
     let values: [String: String]
     let jobs: [Job]
     let label: String
     let session: DatabaseSession
     let peer: PeerInfo
     let request: AgentProtocol.Request
+    var proxies: [Proxy] = []
+    /// The process whose exit ends the tokens (default: the requester).
+    var watchPID: pid_t? = nil
 }
 
 extension AgentBridge {
     static let pendingMintMarker = "pending-mint"
     /// Marks a prompt item as a token to mint (the rest is its summary).
     static let tokenItemPrefix = "token:"
+    /// Marks a prompt item as a proxy (the rest is its summary).
+    static let proxyItemPrefix = "proxy:"
 
     /// The token's name at the provider (its dashboard lists it): who made it, why, for what
     /// program, and until when, e.g. "AgentBroker AI agent · Update DNS for netsco.co.uk ·
@@ -42,11 +49,25 @@ extension AgentBridge {
         func stillOpen() -> Bool { !m.session.isLocked && m.session.lockGeneration == generation && m.session.document != nil }
         // Registered before the first mint, and each token as soon as it exists, so lock,
         // close, quit and the requester exiting all reach it even mid-batch.
-        let handle = MintedTokens.shared.reserve(session: m.session, pid: m.peer.pid)
+        let handle = MintedTokens.shared.reserve(session: m.session, pid: m.watchPID ?? m.peer.pid)
         Task { @MainActor in
             var values = m.values
             var failure: String?
-            for job in m.jobs {
+            // Proxies open first; they close with the handle like tokens are revoked.
+            for p in m.proxies where stillOpen() {
+                // Opened only while the handle is live (same main-actor turn as the check), so a
+                // requester that has already exited can't leave a session nobody will close.
+                guard MintedTokens.shared.isLive(handle) else { failure = "The request ended before the proxy opened."; break }
+                do {
+                    let url = try AgentProxyServer.shared.open(config: p.config, header: p.header, mask: p.mask, entry: p.entry,
+                                                               database: m.session.displayName, handle: handle)
+                    values[p.name] = url
+                    var r = AuditRecord(event: "proxy-opened", peer: m.peer, req: m.request, decision: "approved", entries: [p.entry], detail: p.config.summary)
+                    r.database = m.session.displayName
+                    AgentAudit.shared.record(r)
+                } catch { failure = "\(p.entry): \(error.localizedDescription)"; break }
+            }
+            for job in m.jobs where failure == nil {
                 guard stillOpen() else { failure = "The database was locked or closed."; break }
                 do {
                     let t = try await TokenMinter.mint(job.source, job.token, label: m.label)
@@ -116,6 +137,8 @@ final class MintedTokens {
         return h
     }
 
+    func isLive(_ handle: String) -> Bool { groups[handle] != nil }
+
     /// False if the handle was already revoked (the caller must revoke the token itself).
     func append(_ handle: String, _ item: Item) -> Bool {
         guard groups[handle] != nil else { return false }
@@ -125,6 +148,7 @@ final class MintedTokens {
 
     func revoke(handle: String, why: String, done: @escaping @MainActor () -> Void = {}) {
         exitWatchers.removeValue(forKey: handle)?.cancel()
+        AgentProxyServer.shared.close(handle: handle, why: why)
         guard let g = groups.removeValue(forKey: handle) else { done(); return }
         revoke(g.items, why: why, done: done)
     }
@@ -155,6 +179,7 @@ final class MintedTokens {
     /// up to a few seconds; expiry handles anything left.
     func revokeAllBlocking() {
         let all = (groups.values.flatMap(\.items) + pending.values).map(\.token).filter { $0.revoke != nil && $0.expires > Date() }
+        for h in groups.keys { AgentProxyServer.shared.close(handle: h, why: "quit") }
         groups = [:]; pending = [:]
         exitWatchers.values.forEach { $0.cancel() }; exitWatchers = [:]
         guard !all.isEmpty else { return }
@@ -185,7 +210,7 @@ final class MintedTokens {
 
     private func tick() {
         let now = Date()
-        for (h, g) in groups where !g.items.isEmpty && g.items.allSatisfy({ $0.token.expires <= now }) {
+        for (h, g) in groups where !g.items.isEmpty && g.items.allSatisfy({ $0.token.expires <= now }) && !AgentProxyServer.shared.hasOpen(handle: h) {
             groups[h] = nil; exitWatchers.removeValue(forKey: h)?.cancel()
         }
         // Retry failed revocations until they succeed or the token expires.

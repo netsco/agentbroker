@@ -7,6 +7,8 @@
 //       COMMAND's output is passed through with secret values redacted.
 //   agentbroker-cli get [--reason TEXT] SERVICE[:FIELD]
 //       Prints the value (needs a separate, explicit "reveal" approval in the app).
+//   agentbroker-cli git-credential get
+//       A git credential helper: git -c credential.helper='!agentbroker-cli git-credential' …
 //   agentbroker-cli mcp
 //       MCP server over stdio (tools: list_services, run_with_secrets, reveal_secret).
 
@@ -221,12 +223,13 @@ func runWithSecrets(_ cmd: [String], env secrets: [String: String], files: [Stri
 /// `--db NAME` (CLI) / `database` (MCP): which open database to use.
 nonisolated(unsafe) var selectedDatabase: String? = nil
 
-func requestSecrets(_ refs: [String: AgentProtocol.SecretRef], tokens: [String: TokenSpec] = [:], mode: AgentProtocol.Mode, reason: String?,
-                    command: [String]?, client: String,
+func requestSecrets(_ refs: [String: AgentProtocol.SecretRef], tokens: [String: TokenSpec] = [:], proxies: [String: String] = [:],
+                    mode: AgentProtocol.Mode, reason: String?, command: [String]?, client: String,
                     cwd: String? = FileManager.default.currentDirectoryPath, database: String? = selectedDatabase) -> AgentProtocol.Response {
     var req = AgentProtocol.Request(op: .secrets, mode: mode, refs: refs.isEmpty ? nil : refs, reason: reason, command: command, client: client,
                                     cwd: mode == .inject ? cwd : nil, database: database)
     if !tokens.isEmpty { req.tokens = tokens }
+    if !proxies.isEmpty { req.proxies = proxies }
     if mode == .inject { req.env = ["PATH": ProcessInfo.processInfo.environment["PATH"] ?? ""] }
     return Bridge.send(req)
 }
@@ -299,11 +302,16 @@ func usage() -> Never {
           --file   passes it through a pipe; $NAME is a path (/dev/fd/N) the command reads it from
           --token  puts a new short-lived token made from token source SOURCE in $NAME, revoked
                    when COMMAND finishes; --perm / --resource / --ttl narrow the token before it
+          --proxy  puts a local URL in $NAME (e.g. http://127.0.0.1:PORT/…) that forwards to
+                   SERVICE's API with its credential added; ends when COMMAND finishes
+                   (as [--proxy NAME=SERVICE])
           Everything in one exec is approved together, in one prompt.
       agentbroker-cli get [--reason TEXT] SERVICE[:FIELD]
       agentbroker-cli activity [--source agent|autofill|browser] [--decision D] [--event E] [--entry TEXT]
                             [--db NAME] [--search TEXT] [--since 30m|2h|7d|ISO] [--until …] [--limit N] [--json]
           the access log, newest first (no secret values); options can repeat or take a,b,c
+      agentbroker-cli [--db NAME] git-credential get
+          git credential helper: git -c credential.helper='!agentbroker-cli git-credential' push
       agentbroker-cli mcp
     """)
     exit(64)
@@ -327,7 +335,7 @@ func cliMain() -> Never {
         exit(0)
     case "exec":
         var reason: String?, refs: [String: AgentProtocol.SecretRef] = [:], fileNames: Set<String> = []
-        var tokens: [String: TokenSpec] = [:], lastToken: String?
+        var tokens: [String: TokenSpec] = [:], lastToken: String?, proxies: [String: String] = [:]
         func list(_ s: String) -> [String] { s.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
         var i = 0
         while i < args.count, args[i] != "--" {
@@ -346,6 +354,11 @@ func cliMain() -> Never {
                 guard isValidEnvName(name), refs[name] == nil, tokens[name] == nil else { eprint("agentbroker-cli: bad or repeated name \(name)"); exit(64) }
                 tokens[name] = TokenSpec(service: String(args[i][args[i].index(after: eq)...]))
                 lastToken = name
+            case "--proxy":
+                i += 1; guard i < args.count, let eq = args[i].firstIndex(of: "=") else { usage() }
+                let name = String(args[i][..<eq])
+                guard isValidEnvName(name), refs[name] == nil, tokens[name] == nil, proxies[name] == nil else { eprint("agentbroker-cli: bad or repeated name \(name)"); exit(64) }
+                proxies[name] = String(args[i][args[i].index(after: eq)...])
             case "--perm", "--resource", "--ttl":
                 let opt = args[i]
                 i += 1; guard i < args.count, let t = lastToken else { eprint("agentbroker-cli: \(opt) goes after --token"); exit(64) }
@@ -360,10 +373,10 @@ func cliMain() -> Never {
             }
             i += 1
         }
-        guard i < args.count, !(refs.isEmpty && tokens.isEmpty) else { usage() }
+        guard i < args.count, !(refs.isEmpty && tokens.isEmpty && proxies.isEmpty) else { usage() }
         let command = resolveProgram(Array(args[(i + 1)...]), cwd: nil)
         guard !command.isEmpty, command[0].hasPrefix("/") else { eprint("agentbroker-cli: program not found"); exit(127) }
-        let r = requestSecrets(refs, tokens: tokens, mode: .inject, reason: reason, command: command, client: clientName())
+        let r = requestSecrets(refs, tokens: tokens, proxies: proxies, mode: .inject, reason: reason, command: command, client: clientName())
         guard r.status == .ok, let values = r.values else { eprint("agentbroker-cli: \(r.message ?? r.status.rawValue)"); exit(77) }
         if r.handle != nil { forwardSignals() }
         let (envValues, fileValues) = split(values, files: fileNames)
@@ -418,11 +431,39 @@ func cliMain() -> Never {
             print(String(decoding: (try? enc.encode(recs)) ?? Data(), as: UTF8.self))
         } else if !recs.isEmpty { print(formatActivity(recs)) }
         exit(0)
+    case "git-credential":
+        gitCredential(args)
     case "mcp":
         MCPServer().run()
     default:
         usage()
     }
+}
+
+// MARK: - git credential helper
+
+/// git runs this with the action last (get, store or erase) and the request on stdin. Only
+/// `get` is answered; anything that fails prints nothing, so git falls back to its other
+/// helpers or asks as usual.
+func gitCredential(_ args: [String]) -> Never {
+    guard args.last == "get" else {
+        // store / erase: AgentBroker never takes credentials from git.
+        _ = FileHandle.standardInput.readDataToEndOfFile()
+        exit(0)
+    }
+    let input = FileHandle.standardInput.readData(ofLength: 64 * 1024)
+    guard let q = GitCredential.parse(String(decoding: input, as: UTF8.self)) else { exit(0) }
+    var req = AgentProtocol.Request(op: .gitCredential, client: "agentbroker-cli git-credential", cwd: FileManager.default.currentDirectoryPath,
+                                    database: selectedDatabase)
+    req.git = q
+    let r = Bridge.send(req)
+    guard r.status == .ok, let u = r.values?["username"], let p = r.values?["password"],
+          let out = GitCredential.format(username: u, password: p) else {
+        if r.status != .notFound { eprint("AgentBroker: \(r.message ?? r.status.rawValue)") }
+        exit(0)
+    }
+    FileHandle.standardOutput.write(Data(out.utf8))
+    exit(0)
 }
 
 // MARK: - MCP server (stdio, JSON-RPC 2.0, newline-delimited)
@@ -448,7 +489,7 @@ final class MCPServer {
 
     nonisolated(unsafe) static let tools: [[String: Any]] = [
         ["name": "list_services",
-         "description": "List the AgentBroker entries the user has made available to AI agents (names, URLs and usernames only; no secrets). If what you need isn't listed, request it anyway by a descriptive name or host: AgentBroker asks the user to choose the entry.",
+         "description": "List the AgentBroker entries the user has made available to AI agents (names, URLs and usernames only; no secrets). fields shows what each offers: field names to inject, token:PROVIDER for token sources (use run_with_secrets tokens), proxy for HTTP APIs AgentBroker calls for you (use run_with_secrets proxies), ssh-key for keys used through AgentBroker's SSH agent (SSH_AUTH_SOCK=~/Library/Application Support/AgentBroker/ssh-agent.sock; never requested as secrets). If what you need isn't listed, request it anyway by a descriptive name or host: AgentBroker asks the user to choose the entry.",
          "inputSchema": ["type": "object", "properties": ["database": ["type": "string", "description": "Which open database (optional)."]] as [String: Any]]],
         ["name": "run_with_secrets",
          "description": "Run a command with secrets from AgentBroker injected as environment variables or, for programs that want files, through pipes (never written to disk). The user must approve each call in the AgentBroker app. Secret values are never returned to you: any occurrence in the command's output is replaced with [REDACTED:NAME]. Prefer this over reveal_secret.",
@@ -467,6 +508,8 @@ final class MCPServer {
                                                                                "ttl_minutes": ["type": "integer"]] as [String: Any],
                                                                 "required": ["source"]] as [String: Any],
                                        "description": "Short-lived tokens made from token sources (list_services shows them with fields token:PROVIDER): variable name → {source, permissions, resources, ttl_minutes}. Each token is new, limited to what you ask for, and revoked when the command finishes; the stored credential is never used directly. Examples: {\"CLOUDFLARE_API_TOKEN\": {\"source\": \"Cloudflare\", \"permissions\": [\"DNS Write\"], \"resources\": [\"example.com\"], \"ttl_minutes\": 10}}, {\"GH_TOKEN\": {\"source\": \"GitHub App\", \"permissions\": [\"contents:read\"], \"resources\": [\"owner/repo\"]}}, {\"LINODE_CLI_TOKEN\": {\"source\": \"Linode\", \"permissions\": [\"linodes:read_only\"]}}. Ask for everything the command needs in one call: it is approved together."],
+                            "proxies": ["type": "object", "additionalProperties": ["type": "string"],
+                                        "description": "For HTTP APIs: variable name → service whose entry has a Proxy URL (list_services shows field proxy). $NAME becomes a local base URL such as http://127.0.0.1:PORT/abc…; call it like the real API without any auth header and AgentBroker adds the credential, within the entry's allowed methods and paths. Ends when the command finishes. Example: {\"GITHUB_API\": \"GitHub API\"} then curl \"$GITHUB_API/user\"."],
                             "reason": ["type": "string", "description": "Why you need these secrets; shown to the user."],
                             "cwd": ["type": "string", "description": "Working directory (optional)."],
                             "database": ["type": "string", "description": "Which open database to use (its name or file name). Optional when only one is open or the user chose a default."],
@@ -503,7 +546,7 @@ final class MCPServer {
             reply(id, result: ["protocolVersion": (params["protocolVersion"] as? String) ?? "2025-06-18",
                                "capabilities": ["tools": [:] as [String: Any]],
                                "serverInfo": ["name": "agentbroker", "version": "1.0"],
-                               "instructions": "Use run_with_secrets to give programs credentials from the user's AgentBroker without seeing them. Every call needs the user's approval in the app."])
+                               "instructions": "Use run_with_secrets to give programs credentials from the user's AgentBroker without seeing them: env and files for secrets, tokens for short-lived tokens from token sources, proxies for HTTP APIs AgentBroker authenticates for you. For SSH and git over SSH, use AgentBroker's SSH agent (SSH_AUTH_SOCK=~/Library/Application Support/AgentBroker/ssh-agent.sock). Every call needs the user's approval in the app."])
         case "ping": reply(id, result: [:] as [String: Any])
         case "tools/list": reply(id, result: ["tools": MCPServer.tools])
         case "tools/call":
@@ -560,10 +603,12 @@ final class MCPServer {
                 }
                 tokens[k] = TokenSpec(service: src, permissions: perms, resources: res, ttlMinutes: ttl)
             }
-            guard let rawCommand = a["command"] as? [String], !rawCommand.isEmpty, !(env.isEmpty && files.isEmpty && tokens.isEmpty) else {
-                return text("command (array) and env, files or tokens (object) are required", error: true)
+            if a["proxies"] != nil && !(a["proxies"] is [String: String]) { return text("proxies must be an object of strings", error: true) }
+            let proxies = a["proxies"] as? [String: String] ?? [:]
+            guard let rawCommand = a["command"] as? [String], !rawCommand.isEmpty, !(env.isEmpty && files.isEmpty && tokens.isEmpty && proxies.isEmpty) else {
+                return text("command (array) and env, files, tokens or proxies (object) are required", error: true)
             }
-            let names = Array(env.keys) + Array(files.keys) + Array(tokens.keys)
+            let names = Array(env.keys) + Array(files.keys) + Array(tokens.keys) + Array(proxies.keys)
             guard Set(names).count == names.count, names.allSatisfy(isValidEnvName) else {
                 return text("env, files and tokens need distinct, valid variable names", error: true)
             }
@@ -571,7 +616,7 @@ final class MCPServer {
             guard command[0].hasPrefix("/") else { return text("Program not found: \(rawCommand[0])", error: true) }
             let refs = env.merging(files) { a, _ in a }.mapValues(AgentProtocol.SecretRef.init(parsing:))
             let cwd = (a["cwd"] as? String) ?? FileManager.default.currentDirectoryPath
-            let r = requestSecrets(refs, tokens: tokens, mode: .inject, reason: a["reason"] as? String, command: command, client: client, cwd: cwd,
+            let r = requestSecrets(refs, tokens: tokens, proxies: proxies, mode: .inject, reason: a["reason"] as? String, command: command, client: client, cwd: cwd,
                                    database: a["database"] as? String)
             guard r.status == .ok, let values = r.values else { return text("Not authorised: \(r.message ?? r.status.rawValue)", error: true) }
             defer { revokeTokens(r.handle) }
