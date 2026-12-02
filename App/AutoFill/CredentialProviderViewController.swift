@@ -223,7 +223,7 @@ final class PickerModel: ObservableObject {
 
     func unlock(_ pass: String) {
         guard let u = AutoFillShared.mirrorURL, let data = try? Data(contentsOf: u) else {
-            error = NSLocalizedString("AutoFill isn't set up. Open AgentBroker › Options › System and enable AutoFill for a database.", comment: "")
+            error = NSLocalizedString("AutoFill isn’t set up. In AgentBroker, open your database and choose Manage › AutoFill…", comment: "")
             return
         }
         do {

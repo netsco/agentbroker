@@ -30,6 +30,10 @@ if pgrep -f "$PROC" >/dev/null; then
 fi
 
 LSREG=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+AUTOFILL_ID=app.agentbroker.AgentBroker.AutoFill
+# Re-registering can reset whether AutoFill is switched on (System Settings › AutoFill &
+# Passwords): remember it and switch it back on afterwards if it was.
+AUTOFILL_WAS_ON=$(pluginkit -m -i $AUTOFILL_ID 2>/dev/null | grep -c '^+')
 # Replace the installed copy. If macOS won't let this process write inside the existing bundle
 # (App Management protection), move it aside and install fresh; the old copy is deleted, never
 # left in the Bin where it would stay registered as a second AgentBroker.
@@ -40,10 +44,13 @@ if ! ditto "$APP" "$DEST" 2>/dev/null; then
 fi
 $LSREG -f "$DEST"
 pluginkit -a "$DEST/Contents/PlugIns/AgentBrokerAutoFill.appex"
-# The build itself mustn't stay registered: a second AutoFill extension can be picked instead.
-if [[ "$(cd "$APP" && pwd -P)" != "$(cd "$DEST" && pwd -P)" ]]; then
-  pluginkit -r "$APP/Contents/PlugIns/AgentBrokerAutoFill.appex" 2>/dev/null
-  $LSREG -u "$APP" 2>/dev/null
-fi
+# Only the installed copy stays registered: Xcode registers every build it makes (Debug,
+# Release, the archive, the export), and a second AutoFill extension can be picked instead.
+$LSREG -dump 2>/dev/null | sed -nE 's/^path: +(.*AgentBroker[^/]*\.app) \(0x[0-9a-f]+\)$/\1/p' | sort -u | while read -r p; do
+  [[ "$p" == "$DEST" ]] && continue
+  [[ -d "$p/Contents/PlugIns/AgentBrokerAutoFill.appex" ]] && pluginkit -r "$p/Contents/PlugIns/AgentBrokerAutoFill.appex" 2>/dev/null
+  $LSREG -u "$p" 2>/dev/null
+done
+(( AUTOFILL_WAS_ON > 0 )) && pluginkit -e use -i $AUTOFILL_ID
 open "$DEST"
 echo "Installed $(defaults read "$DEST/Contents/Info" CFBundleShortVersionString) ($(defaults read "$DEST/Contents/Info" CFBundleVersion))"
