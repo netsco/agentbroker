@@ -15,7 +15,7 @@ browser extension for Chrome, Edge, Brave and Firefox.
 
 **[Download the latest release](https://github.com/netsco/agentbroker/releases/latest)** (signed and notarised; macOS 14 or later). Unzip and move AgentBroker.app to Applications.
 
-![One approval for everything a command needs](docs/screenshots/light/15-agent-request.png)
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/15-agent-request.png"><img alt="One approval for everything a command needs" src="docs/screenshots/light/15-agent-request.png"></picture>
 
 ## Why AgentBroker
 
@@ -41,16 +41,16 @@ claude mcp add agentbroker -- "/Applications/AgentBroker.app/Contents/MacOS/agen
 
 | | |
 |---|---|
-| ![AI Agents settings](docs/screenshots/light/12-ai-agents-access.png) | ![New token source](docs/screenshots/light/13-token-source-editor.png) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/12-ai-agents-access.png"><img alt="AI Agents settings" src="docs/screenshots/light/12-ai-agents-access.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/13-token-source-editor.png"><img alt="New token source" src="docs/screenshots/light/13-token-source-editor.png"></picture> |
 | **Manage › AI Agents…**: the main switch, entries agents may request, token sources. | **New Token Source**: a Cloudflare parent token with the limits agents must stay within. |
-| ![Access Log](docs/screenshots/light/16-access-log.png) | ![Coding Agents](docs/screenshots/light/14-ai-agents-coding.png) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/16-access-log.png"><img alt="Access Log" src="docs/screenshots/light/16-access-log.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/14-ai-agents-coding.png"><img alt="Coding Agents" src="docs/screenshots/light/14-ai-agents-coding.png"></picture> |
 | **Access Log**: every request and fill, filterable, no secret values. | **Coding Agents**: install the skill for Claude Code or Codex, and the MCP commands. |
 
 Full details: [AI agent access](#ai-agent-access) below and [docs/AI-AGENTS.md](docs/AI-AGENTS.md).
 
 ## Also a full password manager
 
-![Main window](docs/screenshots/light/02-main.png)
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/02-main.png"><img alt="Main window" src="docs/screenshots/light/02-main.png"></picture>
 
 - Reads and writes standard Password Safe V3 databases, so the same file works with Password
   Safe on Windows and Linux and other compatible apps.

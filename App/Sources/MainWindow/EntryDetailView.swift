@@ -71,6 +71,8 @@ private struct EntryDetailContent: View {
                     }
                     FieldRow(label: L("Password"), value: reveal ? password : String(repeating: "•", count: min(max(password.count, 8), 16)),
                              monospaced: reveal, copy: { owner.copyPassword(nil) }) {
+                        Button { owner.showPasswordCharacters(nil) } label: { Image(systemName: "number") }
+                            .buttonStyle(.borderless).help(L("Characters by position (e.g. 2nd, 5th and 9th)…"))
                         Button { reveal.toggle() } label: { Image(systemName: reveal ? "eye.slash" : "eye") }
                             .buttonStyle(.borderless).help(reveal ? L("Hide password") : L("Show password"))
                     }

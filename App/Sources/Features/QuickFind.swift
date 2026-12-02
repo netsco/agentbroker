@@ -227,7 +227,7 @@ struct QuickFindView: View {
                         model.perform(.openURL); return .handled
                     }
                     .onKeyPress(.escape) { QuickFind.close(); return .handled }
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 26, height: 26)
+                Image(nsImage: AppIconImage.current).resizable().frame(width: 26, height: 26)
             }
             .padding(.horizontal, 18).padding(.vertical, 14)
             Divider()

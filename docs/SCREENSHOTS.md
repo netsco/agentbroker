@@ -22,6 +22,14 @@ The main switch, default database, optional grants, reading the log, the SSH age
 |---|---|
 | ![AI Agents › Access, light](screenshots/light/12-ai-agents-access.png) | ![AI Agents › Access, dark](screenshots/dark/12-ai-agents-access.png) |
 
+### New proxy entry
+
+Manage › New Proxy Entry…: an HTTP API agents call through AgentBroker — its address, how the credential is sent, and the methods and paths agents may use, with Test.
+
+| Light | Dark |
+|---|---|
+| ![New proxy entry, light](screenshots/light/21-proxy-entry.png) | ![New proxy entry, dark](screenshots/dark/21-proxy-entry.png) |
+
 ### New token source
 
 A Cloudflare token source in the guided sheet that New Token Source and Edit open: the parent token's requirements, then the limits agents must stay within.

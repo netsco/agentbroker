@@ -145,7 +145,7 @@ struct MasterPasswordView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 14) {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 56, height: 56)
+                Image(nsImage: AppIconImage.current).resizable().frame(width: 56, height: 56)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.title3.weight(.semibold))
                     switch mode {

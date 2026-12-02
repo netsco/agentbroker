@@ -21,9 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWindow.allowsAutomaticWindowTabbing = false   // no "Show Tab Bar" items
         signal(SIGPIPE, SIG_IGN)
         AppController.applyAppearance()   // before any dialog, so the first one matches too   // a closed socket or pipe is an error to handle, not a reason to exit
-        if let u = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"), let icon = NSImage(contentsOf: u) {
-            NSApp.applicationIconImage = icon   // alerts use it even before LaunchServices catches up
-        }   // alerts use it even before LaunchServices catches up
+        // The Dock icon comes from AppIcon.icon (light and dark); setting applicationIconImage here
+        // would pin the light-only fallback.
         NSApp.mainMenu = MainMenu.build()
     }
 

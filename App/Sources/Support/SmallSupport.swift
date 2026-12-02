@@ -205,7 +205,7 @@ struct StartView: View {
     private var welcome: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 36)
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 128, height: 128)
+            Image(nsImage: AppIconImage.current).resizable().frame(width: 128, height: 128)
             Text("AgentBroker").font(.system(size: 30, weight: .semibold)).padding(.top, 6)
             Text(version).font(.callout).foregroundStyle(.secondary).padding(.top, 2)
             Spacer(minLength: 24)
@@ -298,5 +298,16 @@ private struct RecentRow: View {
         }
         .padding(.vertical, 3)
         .help(url.path)
+    }
+}
+
+/// The app icon as shown inside the app: light and dark renders of the Icon Composer icon
+/// (Assets: AppIconInApp, made with ictool; see tools/make-icon.swift). Not
+/// NSApp.applicationIconImage, which is light-only and can be a stale cached copy from an earlier
+/// version until macOS refreshes it.
+@MainActor
+enum AppIconImage {
+    static var current: NSImage {
+        NSImage(named: "AppIconInApp") ?? NSImage(named: "AppIcon") ?? NSApp.applicationIconImage
     }
 }

@@ -6,7 +6,9 @@ MODE=$1; DM=$([ "$MODE" = light ] && echo 1 || echo 2)
 OUT=$ROOT/docs/screenshots/$MODE; mkdir -p $OUT
 source $ROOT/tools/shots/ui.sh
 W='Demo – 9 entries'
-cap() { swift $ROOT/tools/winshot.swift AgentBroker "$OUT/$1.png" ${2:-}; }
+FRAME=$ROOT/.scratch/shots-frame
+swiftc -O $ROOT/tools/shots/frame.swift -o $FRAME || exit 1
+cap() { swift $ROOT/tools/winshot.swift AgentBroker "$OUT/$1.png" ${2:-} && "$FRAME" "$OUT/$1.png"; }   # framed: edge and shadow
 d() { osascript -e "delay $1"; }
 raise() { osascript -e "tell application \"System Events\" to tell process \"AgentBroker\" to perform action \"AXRaise\" of window \"$1\"" >/dev/null 2>&1; }
 closew() { osascript -e "tell application \"System Events\" to tell process \"AgentBroker\" to click button 1 of window \"$1\"" >/dev/null 2>&1; }
@@ -54,6 +56,8 @@ tap System >/dev/null; d 0.5; cap 20-options-system
 closew Options; d 0.5
 raise "$W"; menu Manage "Quick Find…" >/dev/null; d 0.8; send 'keystroke "m"'; d 0.6; cap 11-quick-find any; esc; d 0.5
 menu Manage "AI Agents…" >/dev/null; d 1.5; tap Access >/dev/null; d 1.5; cap 12-ai-agents-access
+closew "AI Agents"; d 0.4; raise "$W"; menu Manage "New Proxy Entry…" >/dev/null; d 1.5; cap 21-proxy-entry; esc; d 0.8
+menu Manage "AI Agents…" >/dev/null; d 1.2
 tap "Coding Agents" >/dev/null; d 0.8; cap 14-ai-agents-coding; closew "AI Agents"; d 0.4
 ( cd "$TMPDIR" && /Applications/AgentBroker.app/Contents/MacOS/agentbroker-cli --db Demo exec --reason "Deploy the website and update its DNS record" --token CLOUDFLARE_API_TOKEN=Cloudflare --perm "DNS Write" --ttl 10 --env SMTP_PASSWORD=Gmail -- ./deploy.sh >/dev/null 2>&1 & )
 d 2.5; cap 15-agent-request any; raise "AI Agent Request"; esc; d 1
