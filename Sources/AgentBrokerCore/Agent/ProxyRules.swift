@@ -124,7 +124,11 @@ public struct ProxyConfig: Sendable, Equatable {
         // Decode once to catch %2e%2e, %2f and friends; any such trick is refused.
         guard let decoded = path.removingPercentEncoding, !decoded.contains("\\"), !decoded.contains("//") else { return nil }
         let segs = decoded.split(separator: "/", omittingEmptySubsequences: false)
-        if segs.contains(where: { $0 == "." || $0 == ".." }) { return nil }
+        // Also "..;x": some servers drop what follows ";" in a segment (path parameters).
+        if segs.contains(where: { seg in
+            let name = seg.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
+            return name == "." || name == ".."
+        }) { return nil }
         if path.range(of: "%2f", options: .caseInsensitive) != nil || path.range(of: "%5c", options: .caseInsensitive) != nil { return nil }
         if let q = query, q.contains("#") { return nil }
         return (path, query)

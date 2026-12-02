@@ -76,7 +76,7 @@ import Testing
     @Test func refusesTrickyTargets() throws {
         let c = try config([("Proxy URL", "https://api.example.com"), ("Proxy Paths", "/public/**")])
         for t in ["/public/../admin", "/public/%2e%2e/admin", "/public/%2E%2e/admin", "/public//x", "/public%2fadmin",
-                  "https://evil.test/public/x", "//evil.test/public", "/public/@evil", "/public\\x", "/public/a b", "public/x"] {
+                  "https://evil.test/public/x", "//evil.test/public", "/public/@evil", "/public\\x", "/public/a b", "public/x", "/public/..;/admin", "/public/.;x/a", "/public/%2e%2e;/admin"] {
             #expect((try? c.check(method: "GET", target: t).get()) == nil, "\(t) should be refused")
         }
         #expect((try? c.check(method: "GET", target: "/public/a/b%20c").get()) != nil)
@@ -141,6 +141,10 @@ import Testing
         #expect(GitCredential.urlMatches("https://github.com/acme", q))
         #expect(!GitCredential.urlMatches("https://github.com/other", q))
         #expect(!GitCredential.urlMatches("https://github.com:8443", q))
+        #expect(GitCredential.urlMatches("https://github.com:443", q))
+        #expect(GitCredential.urlMatches("https://*.github.com", .init(proto: "https", host: "api.github.com")))
+        #expect(GitCredential.urlMatches("https://a.*.com", .init(proto: "https", host: "a.b.com")))
+        #expect(GitCredential.urlMatches("https://[bad", q))   // unreadable: counts as applying
     }
 }
 

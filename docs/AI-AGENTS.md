@@ -170,7 +170,8 @@ off, a different certificate authority is set, or tracing would print the login
 fill` or a direct call; both git and its transport must be an installed git (Command Line
 Tools, Xcode or Homebrew), and the transport must be connected to the host asked about.
 Grants and the 10-minute click window never cover it. A program that fakes being git can still get
-the answer, which is why SSH remotes come first. Prefer a GitHub
+the answer (Homebrew's git folders are writable by your user account, so a program running as
+you could put a fake git there), which is why SSH remotes come first. Prefer a GitHub
 App token source, so anything leaked expires within the hour.
 
 ## Testing locally

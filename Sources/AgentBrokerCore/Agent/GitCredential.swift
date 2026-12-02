@@ -124,17 +124,21 @@ extension GitCredential {
         return out
     }
 
-    /// git's URL matching for credential.<url>.* and http.<url>.*: scheme, host (with "*." 
-    /// wildcards) and port must match; a path in the pattern must prefix the request's path.
+    /// git's URL matching for credential.<url>.* and http.<url>.*: scheme, host (a "*" label
+    /// matches any one label) and port (default 443 / 80) must match; a path in the pattern
+    /// must prefix the request's path. Fails closed: a pattern that can't be read applies.
     static func urlMatches(_ pattern: String, _ q: Query) -> Bool {
         var p = pattern
         if !p.contains("://") { p = q.proto + "://" + p }
-        guard let c = URLComponents(string: p), let host = c.host?.lowercased() else { return false }
+        guard let c = URLComponents(string: p), let host = c.host?.lowercased(), !host.isEmpty else { return true }
         if let s = c.scheme?.lowercased(), s != q.proto { return false }
         let qHostPort = q.host.split(separator: ":", maxSplits: 1)
-        let qHost = String(qHostPort[0]), qPort = qHostPort.count > 1 ? Int(qHostPort[1]) : nil
-        let hostOK = host == qHost || (host.hasPrefix("*.") && qHost.hasSuffix(String(host.dropFirst(1))) && qHost.split(separator: ".").count == host.split(separator: ".").count)
-        guard hostOK, c.port == qPort else { return false }
+        let qHost = String(qHostPort[0])
+        let defaultPort = q.proto == "https" ? 443 : 80
+        let qPort = qHostPort.count > 1 ? (Int(qHostPort[1]) ?? -1) : defaultPort
+        let pl = host.split(separator: ".", omittingEmptySubsequences: false), ql = qHost.split(separator: ".", omittingEmptySubsequences: false)
+        let hostOK = pl.count == ql.count && zip(pl, ql).allSatisfy { $0 == "*" || $0 == $1 }
+        guard hostOK, (c.port ?? defaultPort) == qPort else { return false }
         let path = c.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         return path.isEmpty || (q.path ?? "").hasPrefix(path)
     }

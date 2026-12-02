@@ -194,15 +194,18 @@ nonisolated struct GitAncestry {
         }
     }
 
-    /// Installed locations of git: root-owned (Command Line Tools, Xcode) or Homebrew's.
-    static let trustedPrefixes = ["/Library/Developer/CommandLineTools/", "/Applications/Xcode", "/opt/homebrew/Cellar/git/", "/usr/local/Cellar/git/"]
+    /// Installed locations of git: root-owned (Command Line Tools, Xcode) or Homebrew's. Homebrew's
+    /// folders are writable by the user, so a program running as them could put a fake git
+    /// there; it could equally alter the real one, which this check can't prevent either.
+    static let trustedPatterns = [#"^/Library/Developer/CommandLineTools/"#, #"^/Applications/Xcode[^/]*\.app/"#,
+                                  #"^/opt/homebrew/Cellar/git/[^/]+/"#, #"^/usr/local/Cellar/git/[^/]+/"#]
 
     /// git and its HTTP transport are both an installed git's own binaries.
     var trusted: Bool {
         func ok(_ p: String?) -> Bool {
             guard let p else { return false }
             let real = URL(fileURLWithPath: p).resolvingSymlinksInPath().path
-            return Self.trustedPrefixes.contains { real.hasPrefix($0) }
+            return Self.trustedPatterns.contains { real.range(of: $0, options: .regularExpression) != nil }
         }
         return ok(gitPath) && ok(remotePath)
     }
