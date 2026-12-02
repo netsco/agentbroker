@@ -29,8 +29,21 @@ if pgrep -f "$PROC" >/dev/null; then
   fi
 fi
 
-ditto "$APP" "$DEST"
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$DEST"
+LSREG=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+# Replace the installed copy. If macOS won't let this process write inside the existing bundle
+# (App Management protection), move it aside and install fresh; the old copy is deleted, never
+# left in the Bin where it would stay registered as a second AgentBroker.
+if ! ditto "$APP" "$DEST" 2>/dev/null; then
+  OLD="$DEST.old-$$"
+  mv "$DEST" "$OLD" && ditto "$APP" "$DEST" || { echo "Couldn't install into $DEST." >&2; exit 3; }
+  $LSREG -u "$OLD"; rm -rf "$OLD"
+fi
+$LSREG -f "$DEST"
 pluginkit -a "$DEST/Contents/PlugIns/AgentBrokerAutoFill.appex"
+# The build itself mustn't stay registered: a second AutoFill extension can be picked instead.
+if [[ "$(cd "$APP" && pwd -P)" != "$(cd "$DEST" && pwd -P)" ]]; then
+  pluginkit -r "$APP/Contents/PlugIns/AgentBrokerAutoFill.appex" 2>/dev/null
+  $LSREG -u "$APP" 2>/dev/null
+fi
 open "$DEST"
 echo "Installed $(defaults read "$DEST/Contents/Info" CFBundleShortVersionString) ($(defaults read "$DEST/Contents/Info" CFBundleVersion))"

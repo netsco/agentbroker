@@ -1,5 +1,11 @@
-// Renders the app icon (1024×1024 master + every macOS size) with CoreGraphics.
-// Usage: swift tools/make-icon.swift <AppIcon.appiconset dir> [master-1024.png]
+// Renders flat PNGs of the app icon with CoreGraphics: the README icon (light and dark) and the
+// browser extension's icons. The app's own icon is App/Resources/AppIcon.icon (Icon Composer,
+// light and dark, compiled by Xcode), made from the same SVG shapes.
+// Usage: swift tools/make-icon.swift <unused> [docs/icon-1024.png] [Browser/extension/icons]
+// The in-app icon (Assets.xcassets/AppIconInApp, light and dark) is rendered from AppIcon.icon:
+//   ictool App/Resources/AppIcon.icon --export-image --output-file light.png --platform macOS \
+//     --rendition Default --width 256 --height 256 --scale 2   (and --rendition Dark for dark.png)
+// ictool is in Xcode.app/Contents/Applications/Icon Composer.app/Contents/Executables.
 // Design: Apple's icon grid (824pt body, ~185pt corner radius, soft shadow); a shield with a
 // keyhole cut through it (AgentBroker guards access) and a gold star over its corner (an AI
 // agent). Light: graphite shield on near-white. Dark: silver shield on graphite. The SVG
@@ -95,17 +101,6 @@ func png(_ img: CGImage, size: Int) -> Data {
 // macOS app icon sets have no dark appearance (that needs an Icon Composer .icon); the dark
 // master is written next to the light one for that.
 let master = render(dark: false), darkMaster = render(dark: true)
-var images: [[String: Any]] = []
-for base in [16, 32, 128, 256, 512] {
-    for scale in [1, 2] {
-        let name = "icon_\(base)x\(base)@\(scale)x.png"
-        try! png(master, size: base * scale).write(to: outDir.appendingPathComponent(name))
-        images.append(["filename": name, "idiom": "mac", "scale": "\(scale)x", "size": "\(base)x\(base)"])
-    }
-}
-let contents: [String: Any] = ["images": images, "info": ["author": "xcode", "version": 1]]
-try! JSONSerialization.data(withJSONObject: contents, options: [.prettyPrinted, .sortedKeys])
-    .write(to: outDir.appendingPathComponent("Contents.json"))
 if CommandLine.arguments.count > 2 {
     let light = URL(fileURLWithPath: CommandLine.arguments[2])
     try! png(master, size: 1024).write(to: light)
@@ -115,4 +110,4 @@ if CommandLine.arguments.count > 3 {
     let dir = URL(fileURLWithPath: CommandLine.arguments[3])
     for size in [16, 32, 48, 128] { try! png(master, size: size).write(to: dir.appendingPathComponent("icon-\(size).png")) }
 }
-print("wrote icon to \(outDir.path)")
+print("wrote icons")

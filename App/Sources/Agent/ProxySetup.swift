@@ -114,6 +114,9 @@ struct ProxySetupView: View {
 }
 
 extension MainWindowController {
+    /// Manage › New Proxy Entry… (in the frontmost database).
+    @objc func newProxyEntry(_ sender: Any?) { addProxyEntry() }
+
     /// The guided New Proxy Entry sheet; once saved the entry is allowed for AI agents.
     func addProxyEntry() {
         guard let w = window, !session.isLocked else { return }
