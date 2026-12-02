@@ -10,7 +10,16 @@ cap() { swift $ROOT/tools/winshot.swift AgentBroker "$OUT/$1.png" ${2:-}; }
 d() { osascript -e "delay $1"; }
 raise() { osascript -e "tell application \"System Events\" to tell process \"AgentBroker\" to perform action \"AXRaise\" of window \"$1\"" >/dev/null 2>&1; }
 closew() { osascript -e "tell application \"System Events\" to tell process \"AgentBroker\" to click button 1 of window \"$1\"" >/dev/null 2>&1; }
-esc() { osascript -e 'tell application "System Events" to key code 53'; }
+# Keystrokes only ever go to AgentBroker: if any other app is in front (a browser, the terminal,
+# an AutoFill prompt from elsewhere), the run stops instead of typing into it.
+send() {
+  osascript -e 'tell application "AgentBroker" to activate' >/dev/null; d 0.3
+  local front=$(osascript -e 'tell application "System Events" to get name of first process whose frontmost is true')
+  [[ "$front" == "AgentBroker" ]] || { echo "Stopped: $front was in front, not AgentBroker; nothing was typed." >&2; exit 3; }
+  local a=(); for c in "$@"; do a+=(-e "tell application \"System Events\" to $c"); done
+  osascript "${a[@]}"
+}
+esc() { send 'key code 53'; }
 
 ORIG=$(defaults read app.agentbroker.AgentBroker DisplayMode 2>/dev/null || echo 0)
 defaults write app.agentbroker.AgentBroker DisplayMode -int $DM
@@ -22,10 +31,10 @@ d 3; osascript -e 'tell application "AgentBroker" to activate'; d 0.5
 cap 01-unlock any
 esc; d 1.2; cap 00-start any
 open -a /Applications/AgentBroker.app /Users/Shared/AgentBroker\ Demo/Demo.psafe3; d 2; osascript -e 'tell application "AgentBroker" to activate'; d 0.4
-osascript -e 'tell application "System Events" to keystroke "shots-demo-2026"' -e 'tell application "System Events" to key code 36'; d 2
+send 'keystroke "shots-demo-2026"' 'key code 36'; d 2
 osascript -e "tell application \"System Events\" to tell process \"AgentBroker\" to set position of window \"$W\" to {80, 60}" -e "tell application \"System Events\" to tell process \"AgentBroker\" to set size of window \"$W\" to {1120, 700}"
 open -a /Applications/AgentBroker.app "/Users/Shared/AgentBroker Demo/Work.psafe3"; d 2
-osascript -e 'tell application "System Events" to keystroke "shots-demo-2026"' -e 'tell application "System Events" to key code 36'; d 2
+send 'keystroke "shots-demo-2026"' 'key code 36'; d 2
 raise "$W"; d 0.5
 menu View "Expand All" >/dev/null; pick Monzo >/dev/null; d 0.8
 cap 02-main
@@ -43,7 +52,7 @@ tap Security >/dev/null; d 0.5; cap 09-options-security
 tap Shortcuts >/dev/null; d 0.5; cap 10-options-shortcuts
 tap System >/dev/null; d 0.5; cap 20-options-system
 closew Options; d 0.5
-raise "$W"; menu Manage "Quick Find…" >/dev/null; d 0.8; osascript -e 'tell application "System Events" to keystroke "m"'; d 0.6; cap 11-quick-find any; esc; d 0.5
+raise "$W"; menu Manage "Quick Find…" >/dev/null; d 0.8; send 'keystroke "m"'; d 0.6; cap 11-quick-find any; esc; d 0.5
 menu Manage "AI Agents…" >/dev/null; d 1.5; tap Access >/dev/null; d 1.5; cap 12-ai-agents-access
 tap "Coding Agents" >/dev/null; d 0.8; cap 14-ai-agents-coding; closew "AI Agents"; d 0.4
 ( cd "$TMPDIR" && /Applications/AgentBroker.app/Contents/MacOS/agentbroker-cli --db Demo exec --reason "Deploy the website and update its DNS record" --token CLOUDFLARE_API_TOKEN=Cloudflare --perm "DNS Write" --ttl 10 --env SMTP_PASSWORD=Gmail -- ./deploy.sh >/dev/null 2>&1 & )
@@ -61,7 +70,7 @@ osascript -e 'tell application "System Events" to tell process "AgentBroker" to 
   end repeat
 end tell' >/dev/null; d 0.6; cap 16-access-log; closew "Access Log"; d 0.4
 menu Manage "Browser Extension…" >/dev/null; d 1; cap 17-browser-extension; closew "Browser Extension"; d 0.4
-menu Manage "Generate Password…" >/dev/null; d 1; raise "Generate Password"; osascript -e 'tell application "System Events" to key code 36'; d 0.5; cap 18-generator any; closew "Generate Password"; d 0.4
+menu Manage "Generate Password…" >/dev/null; d 1; raise "Generate Password"; send 'key code 36'; d 0.5; cap 18-generator any; closew "Generate Password"; d 0.4
 for i in 1 2 3; do esc; d 0.4; done
 osascript -e 'tell application "AgentBroker" to quit'; d 2
 pgrep -f 'AgentBroker.app/Contents/MacOS/AgentBroker' >/dev/null && echo 'WARNING: AgentBroker did not quit'

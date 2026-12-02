@@ -553,6 +553,9 @@ private struct AgentSettingsTab: View {
                     }
                     .fixedSize()
                     .help(L("An entry whose credential is never handed out: agents get new short-lived tokens made from it, revoked when their command finishes."))
+                    Button(L("New Proxy Entry…")) { newProxyEntry() }
+                        .fixedSize()
+                        .help(L("An HTTP API agents call through AgentBroker: it adds the credential to each request, within the methods and paths you allow."))
                 }
             }
             .id(refresh)
@@ -575,13 +578,22 @@ private struct AgentSettingsTab: View {
     }
 
     /// In the default database for agents if it's open, else the frontmost unlocked one.
-    private func newTokenSource(_ p: TokenProvider) {
+    private func targetWindow() -> MainWindowController? {
         let wins = AppController.shared.windows.filter { !$0.session.isLocked && !$0.session.isReadOnly }
         let wc = wins.first { $0.session.url?.path == AgentBridge.defaultDatabasePath }
             ?? wins.first { $0.window?.isMainWindow == true } ?? wins.first
-        guard let wc else { Alerts.error(L("Open and unlock a database first."), info: ""); return }
-        wc.window?.makeKeyAndOrderFront(nil)
-        wc.addTokenSource(p)
+        if wc == nil { Alerts.error(L("Open and unlock a database first."), info: "") }
+        wc?.window?.makeKeyAndOrderFront(nil)
+        return wc
+    }
+
+    private func newTokenSource(_ p: TokenProvider) {
+        targetWindow()?.addTokenSource(p)
+        refresh += 1
+    }
+
+    private func newProxyEntry() {
+        targetWindow()?.addProxyEntry()
         refresh += 1
     }
 }

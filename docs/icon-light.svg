@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fcfcff"/><stop offset="1" stop-color="#d6dbe3"/></linearGradient>
+    <linearGradient id="sh" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4a4f59"/><stop offset="1" stop-color="#22252b"/></linearGradient>
+    <filter id="body" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-opacity="0.30"/></filter>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="8" stdDeviation="10" flood-opacity="0.28"/></filter>
+    <mask id="hole"><rect width="1024" height="1024" fill="white"/>
+      <g transform="translate(512 480) scale(0.62) translate(-512 -540)"><path d="M 457 526 A 120 120 0 1 1 567 526 L 604 740 Q 607 760 587 760 L 437 760 Q 417 760 420 740 Z" fill="black"/></g></mask>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185.4" fill="url(#bg)" filter="url(#body)"/>
+  <path d="M 240 222 Q 512 158 784 222 L 784 518 Q 784 768 512 840 Q 240 768 240 518 Z" fill="url(#sh)" stroke="url(#sh)" stroke-width="16" stroke-linejoin="round" mask="url(#hole)" filter="url(#soft)"/>
+  <path d="M 772 132 Q 787.36 212.64 868 228 Q 787.36 243.36 772 324 Q 756.64 243.36 676 228 Q 756.64 212.64 772 132 Z" fill="#d99a1e" filter="url(#soft)"/>
+</svg>
