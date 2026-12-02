@@ -49,6 +49,65 @@ public struct TokenSourceDraft: Sendable, Equatable {
         }
     }
 
+    /// The form for an existing token-source entry, or nil if it isn't one this form can show
+    /// (not a token source, an alias or shortcut, or an unknown provider).
+    public init?(entry e: Entry) {
+        guard case .normal = e.kind, let p = TokenSource.provider(of: e) else { return nil }
+        self.init(provider: p)
+        func v(_ n: String) -> String {
+            e.customFields.first { $0.name.caseInsensitiveCompare(n) == .orderedSame }?.value.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        }
+        title = e.title
+        group = e.group
+        permissions = TokenSource.list(v("Allowed Permissions")).joined(separator: ", ")
+        maxLifetime = Int(v("Max Lifetime")) ?? 60
+        let resources = TokenSource.list(v("Allowed Resources"))
+        switch p {
+        case .cloudflare:
+            secret = e.password
+            accountID = v("Account ID")
+            accountOwned = !accountID.isEmpty
+            zones = resources.map { r in
+                let parts = r.split(separator: "=", maxSplits: 1).map { String($0).trimmingCharacters(in: .whitespaces) }
+                return Zone(name: parts[0], zoneID: parts.count > 1 ? parts[1] : "")
+            }
+        case .linode:
+            secret = e.password
+        case .githubApp:
+            secret = [v("Private Key"), e.password, e.notes].first { $0.contains("PRIVATE KEY-----") }.map(Self.trim) ?? ""
+            appID = v("App ID"); installationID = v("Installation ID"); owner = v("Owner")
+            repositories = resources.joined(separator: ", ")
+        case .oauth2:
+            secret = e.password
+            tokenURL = v("Token URL"); clientID = v("Client ID"); revokeURL = v("Revoke URL")
+        }
+    }
+
+    /// `old` with this form's settings: its UUID, username, notes, history and any fields the
+    /// form doesn't manage (including Default Permissions) are kept; the token-source fields
+    /// are replaced, so one the form leaves out (an Account ID on a user token) is removed.
+    public func entry(updating old: Entry, now: Date = Date()) -> Entry {
+        let new = entry()
+        var e = old
+        if e.title != new.title { e.title = new.title }
+        if e.group != new.group { e.group = new.group }
+        if e.url.isEmpty { e.url = new.url }
+        // GitHub keeps the key in Private Key, so a PEM left in the password moves there.
+        if e.password != new.password { e.changePassword(new.password, now: now) }
+        let managed = TokenSource.reservedFields.subtracting(["default permissions"])
+        // Fields stay where they were; new ones go at the end.
+        var added = new.customFields
+        var fields: [CustomField] = []
+        for f in old.customFields {
+            guard managed.contains(f.name.lowercased()) else { fields.append(f); continue }
+            if let i = added.firstIndex(where: { $0.name.caseInsensitiveCompare(f.name) == .orderedSame }) { fields.append(added.remove(at: i)) }
+        }
+        fields += added
+        if e.customFields != fields { e.customFields = fields }
+        if e != old { e.modified = now }
+        return e
+    }
+
     /// Where the parent credential is created.
     public var providerURL: String {
         switch provider {
@@ -155,10 +214,13 @@ public struct TokenSourceDraft: Sendable, Equatable {
         return e
     }
 
-    public struct TestResult: Sendable, Equatable {
+    public struct TestResult: Sendable {
         /// The token was made and is gone (revoked, or the provider can't revoke and it's short).
         public var ok: Bool
         public var message: String
+        /// A test token whose revocation failed: still alive, so the caller should keep trying
+        /// (the app tracks it with the tokens it revokes at quit).
+        public var leftover: MintedToken?
     }
 
     /// Tries the draft for real: makes the shortest token the provider allows (GitHub: one
@@ -178,6 +240,6 @@ public struct TokenSourceDraft: Sendable, Equatable {
         for _ in 0..<3 {
             if await TokenMinter.revoke(t, http: http) { return .init(ok: true, message: made + " and revoked it.") }
         }
-        return .init(ok: false, message: made + ", but revoking it failed. It lasts until \(until)" + (t.id.map { " (id \($0))" } ?? "") + ": delete it at \(provider.displayName) if that matters.")
+        return .init(ok: false, message: made + ", but revoking it failed. AgentBroker keeps trying until it expires at \(until), including at quit" + (t.id.map { " (id \($0))" } ?? "") + ".", leftover: t)
     }
 }

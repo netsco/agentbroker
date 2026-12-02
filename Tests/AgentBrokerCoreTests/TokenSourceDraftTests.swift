@@ -58,6 +58,55 @@ import Testing
         #expect(field(o.entry(), "Revoke URL") == nil && field(o.entry(), "Allowed Permissions") == "read write")
     }
 
+    @Test func editingRoundTripsAndKeepsOtherFields() throws {
+        var d = TokenSourceDraft(provider: .cloudflare)
+        d.secret = "tok"; d.title = "Cloudflare (Netsco)"
+        d.zones = [.init(name: "example.com", zoneID: zoneID)]
+        var old = d.entry()
+        old.username = "me"; old.notes = "mine"
+        old.customFields.append(CustomField(name: "Default Permissions", value: "DNS Write"))
+        old.customFields.append(CustomField(name: "Comment", value: "keep"))
+        // Opening and saving without changes leaves the entry as it was.
+        let loaded = try #require(TokenSourceDraft(entry: old))
+        #expect(loaded.title == "Cloudflare (Netsco)" && loaded.secret == "tok" && !loaded.accountOwned)
+        #expect(loaded.zones.map(\.name) == ["example.com"] && loaded.zones.map(\.zoneID) == [zoneID])
+        #expect(loaded.permissions == "DNS Write, Zone Read" && loaded.problems.isEmpty)
+        #expect(loaded.entry(updating: old) == old)
+
+        // Changes replace the token-source fields only.
+        var edited = loaded
+        edited.zones = []; edited.permissions = "DNS Read"; edited.secret = "tok2"
+        let e = edited.entry(updating: old)
+        #expect(e.uuid == old.uuid && e.username == "me" && e.notes == "mine" && e.password == "tok2")
+        #expect(field(e, "Allowed Resources") == nil && field(e, "Allowed Permissions") == "DNS Read")
+        #expect(field(e, "Default Permissions") == "DNS Write" && field(e, "Comment") == "keep")
+    }
+
+    @Test func editingDropsAnAccountIDFromAUserToken() throws {
+        var old = Entry(title: "Cloudflare")
+        old.password = "tok"
+        old.customFields = [CustomField(name: "Token Source", value: "cloudflare"),
+                            CustomField(name: "Account ID", value: "ffffffffffffffffffffffffffffffff"),
+                            CustomField(name: "Allowed Permissions", value: "DNS Write")]
+        var d = try #require(TokenSourceDraft(entry: old))
+        #expect(d.accountOwned)
+        d.accountOwned = false
+        #expect(field(d.entry(updating: old), "Account ID") == nil)
+        var alias = old; alias.password = "[[" + String(repeating: "a", count: 32) + "]]"
+        #expect(TokenSourceDraft(entry: alias) == nil)
+        #expect(TokenSourceDraft(entry: Entry(title: "plain")) == nil)
+    }
+
+    @Test func githubKeyLoadsFromPrivateKeyField() throws {
+        var g = TokenSourceDraft(provider: .githubApp)
+        g.secret = "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----"
+        g.appID = "123"; g.installationID = "9"; g.repositories = "acme/a"
+        let old = g.entry()
+        let d = try #require(TokenSourceDraft(entry: old))
+        #expect(d.secret == g.secret && d.appID == "123" && d.installationID == "9" && d.repositories == "acme/a")
+        #expect(d.entry(updating: old) == old)
+    }
+
     @Test func testMintsAndRevokes() async throws {
         var d = TokenSourceDraft(provider: .cloudflare)
         d.secret = "tok"; d.permissions = "DNS Write"
@@ -84,7 +133,7 @@ import Testing
             return (500, [:])
         }
         let res = try await d.test(http: http)
-        #expect(!res.ok && res.message.contains("t1"))
+        #expect(!res.ok && res.message.contains("t1") && res.leftover?.id == "t1")
         #expect(http.sent.filter { $0.httpMethod == "DELETE" }.count == 3)
     }
 

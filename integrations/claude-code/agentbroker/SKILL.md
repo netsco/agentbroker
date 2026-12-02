@@ -11,8 +11,9 @@ logged. Your default is **inject**: the secret goes into one command's environme
 you only ever see `[REDACTED:NAME]` in its output.
 
 CLI: `"/Applications/AgentBroker.app/Contents/MacOS/agentbroker-cli"` (call it `agentbroker-cli`
-below). If MCP tools `list_services` / `run_with_secrets` / `reveal_secret` are available,
-they are the same three operations.
+below). If MCP tools `list_services` / `run_with_secrets` / `reveal_secret` / `read_activity`
+are available, they are the same operations (`run_with_secrets` takes `env`, `files`, `tokens`
+and `proxies`). SSH and git sign-ins don't need either: see below.
 
 ## Steps
 
@@ -20,7 +21,9 @@ they are the same three operations.
    fields`. A reference is `service[:field]`: service = title, `Group.Title` or a host
    (`github.com`); field = `password` (default), `username`, `totp`, `url`, `email`,
    `notes` or `field=<custom name>`. Done when you have the exact reference. If what you
-   need isn't listed, ask the user to allow that entry (Edit › Allow AI Agent Access).
+   need isn't listed, request it anyway by a descriptive name or host: AgentBroker lets the
+   user choose the entry. Entries listed as `token:…`, `proxy` or `ssh-key` are never handed
+   out as secrets; use them as described below.
 2. **Inject it into the command that needs it.**
 
        agentbroker-cli exec --reason "<plain reason the user will read>" \
@@ -34,8 +37,8 @@ they are the same three operations.
    `--file NAME=ref` instead of writing a temporary file: the secret arrives through a pipe
    and `$NAME` is the path to read it from (`/dev/fd/N`), so it never touches the disk.
 
-       agentbroker-cli exec --reason "<why>" --file KEY=Work.Deploy:notes -- \
-         sh -c 'ssh -i "$KEY" deploy@server uptime'
+       agentbroker-cli exec --reason "<why>" --file KEY=Work.GCP:notes -- \
+         sh -c 'gcloud auth activate-service-account --key-file "$KEY"'
 
    A pipe can be read once, from the start; a program that must re-read or seek the file
    needs the user's guidance instead.
@@ -53,8 +56,34 @@ they are the same three operations.
    `name:level` (`contents:read`, resources as `owner/repo`). The CLIs read
    `CLOUDFLARE_API_TOKEN`, `LINODE_CLI_TOKEN` and `GH_TOKEN`.
 
-   **Ask for everything a command needs in one exec** (several `--env`, `--file` and
-   `--token`): it is approved in one prompt instead of one prompt each.
+   **When `list` shows `proxy`**, the entry is an HTTP API that AgentBroker calls for you:
+   `--proxy NAME=SERVICE` puts a local base URL in `$NAME`. Call it like the real API, without
+   any auth header; AgentBroker adds the credential, within the entry's allowed methods and
+   paths (403 otherwise). The URL stops working when the command finishes.
+
+       agentbroker-cli exec --reason "<why>" --proxy API="GitHub API" -- sh -c 'curl -s "$API/user"'
+
+   **When `list` shows `ssh-key`**, don't ask for the key: AgentBroker is an SSH agent. Run
+   ssh, git over SSH or `ssh-keygen -Y sign` with
+   `SSH_AUTH_SOCK="$HOME/Library/Application Support/AgentBroker/ssh-agent.sock"`; the user
+   approves each signature. Never ask for the key with `--file` or `get`: it's refused.
+
+   **git: prefer SSH remotes** (`git@github.com:owner/repo.git`) with the `SSH_AUTH_SOCK` above;
+   the key never leaves AgentBroker. **Over HTTPS only**, let git ask AgentBroker for the login
+   (no token pasted anywhere); the empty `credential.helper=` must come first, or AgentBroker
+   refuses because other helpers would keep a copy:
+
+       AB="/Applications/AgentBroker.app/Contents/MacOS/agentbroker-cli"
+       git -c credential.helper= -c "credential.helper=!\"$AB\" git-credential" push
+
+   It finds the entry whose URL is exactly the remote's host and the user approves each
+   sign-in (always with Touch ID or their password). It refuses if git would also hand the
+   login to another credential helper, has certificate checks off, or traces without
+   redaction, and it never answers `git credential fill`. Don't try to work round a refusal:
+   tell the user what it said.
+
+   **Ask for everything a command needs in one exec** (several `--env`, `--file`, `--token`
+   and `--proxy`): it is approved in one prompt instead of one prompt each.
 3. **Reveal only as a last resort.** `agentbroker-cli get --reason "…" service[:field]` puts the
    value in your context; it needs a separate, stronger approval. Use it only when the user
    asks to see the value or no command can consume it, and say why in the reason.

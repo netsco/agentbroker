@@ -9,6 +9,10 @@ login keychain as the `agentbroker-notary` profile; set it up once with:
 
 ## Steps
 
+0. If the release changes agent access (the bridge, approvals, git helper, proxy, SSH agent),
+   install the build (`tools/install.sh`) and run `tools/e2e-credentials.sh`: all checks must
+   pass. It's the only test of the app side (sockets, prompts, signing) and runs against local
+   targets only; you approve its prompts.
 1. Bump `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `App/project.yml`; commit and push.
 2. Wait for the `tests` workflow to go green for that commit (`gh run watch`).
 3. `zsh tools/release.sh 5KJQP43K75`

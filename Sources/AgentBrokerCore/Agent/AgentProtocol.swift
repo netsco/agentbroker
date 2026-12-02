@@ -14,6 +14,10 @@ public enum AgentProtocol {
             .appendingPathComponent("agent.sock")
     }
 
+    /// ~/Library/Application Support/AgentBroker/ssh-agent.sock: AgentBroker's SSH agent
+    /// (SSH_AUTH_SOCK), when turned on.
+    public static var sshAgentSocketURL: URL { socketURL.deletingLastPathComponent().appendingPathComponent("ssh-agent.sock") }
+
     public enum Mode: String, Codable, Sendable {
         /// Values go into a child process's environment; the agent never sees them.
         case inject
@@ -45,7 +49,9 @@ public enum AgentProtocol {
     }
 
     public struct Request: Codable, Sendable {
-        public enum Op: String, Codable, Sendable { case hello, list, secrets, revokeTokens, activity, autofillList, autofill, autofillSearch, autofillCreate, autofillCode }
+        public enum Op: String, Codable, Sendable { case hello, list, secrets, revokeTokens, activity, autofillList, autofill, autofillSearch, autofillCreate, autofillCode, gitCredential,
+            /// Internal: an SSH signature waiting for approval (never accepted from the socket).
+            sshSign }
         public var v = AgentProtocol.version
         public var op: Op
         public var mode: Mode?
@@ -75,6 +81,11 @@ public enum AgentProtocol {
         /// Short-lived tokens to mint from token-source entries, by variable name (approved
         /// together with `refs` in one prompt; inject only).
         public var tokens: [String: TokenSpec]?
+        /// Local proxy URLs to an entry's API, by variable name → entry (inject only): the
+        /// command calls the URL and AgentBroker adds the credential. Ended with the handle.
+        public var proxies: [String: String]?
+        /// gitCredential: what git asked for.
+        public var git: GitCredential.Query?
         /// revokeTokens: the handle a secrets reply gave.
         public var handle: String?
         /// activity: which records.

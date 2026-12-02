@@ -11,6 +11,41 @@ enum AgentAuthorization {
     struct Decision { var method: String; var grantMinutes: Int? }
     static var inProgress = false
 
+    /// After you unlock a database or approve with Touch ID / a password, a physical click on
+    /// Allow is enough for its requests for this long (not reveals).
+    static let recentAuthWindow: TimeInterval = 10 * 60
+
+    static func forgetRecentAuth() {
+        for wc in AppController.shared.windows { wc.session.lastUserAuth = nil }
+    }
+
+    /// True if the event that pressed Allow was a real click or keypress in the prompt: an
+    /// Accessibility "press" sends no event at all, and an event posted by a program carries
+    /// that program's process id (hardware events carry 0).
+    /// The event must also be *on Allow*: a mouse-up inside the Allow button, or Return / Enter
+    /// (Allow is the default button). Each event counts once, so a press made through
+    /// Accessibility right after a real click elsewhere can't borrow it.
+    static func isPhysical(_ e: NSEvent?, on button: NSButton) -> Bool {
+        guard let e, let window = button.window, e.window === window, ProcessInfo.processInfo.systemUptime - e.timestamp < 2,
+              let cg = e.cgEvent, cg.getIntegerValueField(.eventSourceUnixProcessID) == 0,
+              e.timestamp != lastPhysicalEvent else { return false }
+        switch e.type {
+        case .leftMouseUp:
+            guard button.bounds.contains(button.convert(e.locationInWindow, from: nil)) else { return false }
+        case .keyDown:
+            guard [36, 76].contains(e.keyCode), !e.isARepeat else { return false }
+        default:
+            return false
+        }
+        lastPhysicalEvent = e.timestamp
+        return true
+    }
+    private static var lastPhysicalEvent: TimeInterval = -1
+    private static var lastAllowEvent = ""
+
+    /// What the Allow button saw: whether a person pressed it.
+    final class AllowTarget { var physical = false }
+
     /// You just proved you're present by unlocking a database for a fill (Touch ID, Mac
     /// password or master password): the next fill approval from that same source, within a
     /// minute, needs only the Allow click. Used once.
@@ -30,7 +65,8 @@ enum AgentAuthorization {
     /// if LocalAuthentication is unavailable). Returns nil if denied.
     static func ask(request: AgentProtocol.Request, mode: AgentProtocol.Mode, peer: PeerInfo,
                     items: [(name: String, field: String, entry: Entry)], session: DatabaseSession,
-                    returnFocus: NSRunningApplication? = nil, allowGrant: Bool = true, afterUnlock: Bool = false) -> Decision? {
+                    returnFocus: NSRunningApplication? = nil, allowGrant: Bool = true, afterUnlock: Bool = false,
+                    warning: String? = nil) -> Decision? {
         // One approval at a time: a second request while a prompt is open is declined
         // (the client can retry), instead of stacking nested modal prompts.
         guard !inProgress else { return nil }
@@ -45,13 +81,23 @@ enum AgentAuthorization {
         NSApp.activate(ignoringOtherApps: true)
         let host = HostedSheet()
         var result: (approved: Bool, grant: Int?) = (false, nil)
+        var physical = false
+        var eventPID: Int64 = -1
+        // Not for git: it receives the credential itself, so each sign-in asks.
+        let recent = mode == .inject && request.op != .gitCredential && session.lastUserAuth.map { Date().timeIntervalSince($0) < recentAuthWindow } == true
+        let target = AllowTarget()
         let view = AgentRequestView(request: request, mode: mode, peer: peer,
                                     items: items.map { ($0.name, $0.field, label($0.entry, in: session.db)) },
-                                    grantsAllowed: allowGrant && AgentGrants.shared.allowed && mode == .inject && !items.contains { $0.field.hasPrefix(AgentBridge.tokenItemPrefix) },
+                                    grantsAllowed: allowGrant && AgentGrants.shared.allowed && mode == .inject && request.op != .gitCredential
+                                        && !items.contains { $0.field.hasPrefix(AgentBridge.tokenItemPrefix) || $0.field.hasPrefix(AgentBridge.proxyItemPrefix) },
                                     database: session.displayName + (session.url.map { " (\($0.lastPathComponent))" } ?? ""),
                                     databaseColour: DatabaseColours.colour(for: session.url).color,
-                                    secondFactor: !(afterUnlock && mode == .inject)) { approved, grant in
-            result = (approved, grant); NSApp.stopModal()
+                                    secondFactor: !(afterUnlock && mode == .inject) && !recent, gitWarning: warning, allowTarget: target) { approved, grant in
+            result = (approved, grant)
+            physical = approved && target.physical
+            eventPID = NSApp.currentEvent?.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) ?? -1
+            lastAllowEvent = "type=\(NSApp.currentEvent?.type.rawValue ?? 0)"
+            NSApp.stopModal()
         }
         host.setView(view)
         host.window!.title = mode == .autofill ? L("AutoFill Request") : L("AI Agent Request")
@@ -77,23 +123,38 @@ enum AgentAuthorization {
 
         // Unlocked with Touch ID / a password for this very request moments ago: that was the user.
         if afterUnlock && mode == .inject { return Decision(method: "unlocked for this request", grantMinutes: result.grant) }
+        // You proved you were here a few minutes ago, and a person (not a program) clicked Allow.
+        if recent, physical, let t = session.lastUserAuth {
+            return Decision(method: "physical click (authenticated \(Int(Date().timeIntervalSince(t) / 60)) min ago)", grantMinutes: result.grant)
+        }
+        if mode == .inject, !physical || !recent {
+            Logger(subsystem: "app.agentbroker.agent", category: "approval").notice(
+                "click check: recent=\(recent, privacy: .public) physical=\(physical, privacy: .public) pid=\(eventPID, privacy: .public) \(lastAllowEvent, privacy: .public)")
+        }
         // Second factor: the user, not just a click (which another process could synthesise).
         let reason: String
         switch mode {
         case .reveal: reason = String(format: L("reveal a secret from \"%@\" to an AI agent"), items.first?.entry.title ?? "")
         case .autofill: reason = String(format: L("fill your login for %@"), items.first?.name ?? "")
-        case .inject: reason = L("let an AI agent use secrets from AgentBroker")
+        case .inject:
+            reason = request.op == .gitCredential ? String(format: L("let git sign in to %@"), request.git?.host ?? "")
+                : request.op == .sshSign ? String(format: L("let ssh use the key in \"%@\""), request.query ?? "")
+                : L("let an AI agent use secrets from AgentBroker")
         }
         if mode == .autofill, mayReuseUnlock(peer), let j = justUnlocked, Date() < j.until, j.source == source(of: peer) {
             justUnlocked = nil
             return Decision(method: "unlocked for this fill", grantMinutes: nil)
         }
-        if let method = authenticate(reason: reason) { return Decision(method: method, grantMinutes: result.grant) }
+        if let method = authenticate(reason: reason) {
+            session.lastUserAuth = Date()
+            return Decision(method: method, grantMinutes: result.grant)
+        }
         // Fallback: master password.
         var ok = false
         MasterPasswordPanel.presentModal(mode: .confirm(title: L("Confirm with your master password"))) { r in
             if case .ok(let p, _) = r { ok = session.verify(passphrase: p) }
         }
+        if ok { session.lastUserAuth = Date() }
         return ok ? Decision(method: "master-password", grantMinutes: result.grant) : nil
     }
 
@@ -149,6 +210,9 @@ struct AgentRequestView: View {
     var databaseColour: Color? = nil
     /// Touch ID / password follows Allow (not when the database was just unlocked for this).
     var secondFactor = true
+    /// git requests: settings seen on git that could expose the credential.
+    var gitWarning: String? = nil
+    var allowTarget: AgentAuthorization.AllowTarget? = nil
     let done: (Bool, Int?) -> Void
     @State private var grant = false
 
@@ -158,7 +222,9 @@ struct AgentRequestView: View {
                 Image(systemName: mode == .reveal ? "eye.trianglebadge.exclamationmark" : (mode == .autofill ? "globe" : "key.horizontal.fill"))
                     .font(.system(size: 30)).foregroundStyle(mode == .reveal ? .orange : .accentColor)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(mode == .reveal ? L("An AI agent wants to SEE a secret")
+                    Text(request.op == .gitCredential ? String(format: L("git wants to sign in to %@"), request.git?.host ?? "")
+                         : request.op == .sshSign ? String(format: L("ssh wants to use the key in \"%@\""), request.query ?? "")
+                         : mode == .reveal ? L("An AI agent wants to SEE a secret")
                          : (mode == .autofill ? L("AutoFill wants to fill a login") : L("An AI agent wants to use secrets")))
                         .font(.headline)
                     // Only verified identity here: the request's own client label is attacker-controlled.
@@ -180,13 +246,22 @@ struct AgentRequestView: View {
                     } else { row(L("Database"), database) }
                     row(L("Requested by"), peer.summary)
                     row(L("Process"), "\(peer.executable) (pid \(peer.pid))")
-                    if let r = request.reason, !r.isEmpty { row(L("Reason given"), "“\(r)”") }
+                    if let r = request.reason, !r.isEmpty, request.op != .sshSign { row(L("Reason given"), "“\(r)”") }
                     ForEach(Array(items.enumerated()), id: \.offset) { _, it in
                         if mode == .autofill {
                             row(L("Website"), it.name)
                             row(L("Entry"), "\(it.field) of \(it.entry)")
                         } else {
-                            if it.field.hasPrefix(AgentBridge.tokenItemPrefix) {
+                            if request.op == .sshSign {
+                                row(L("Key"), it.entry)
+                                row(L("To"), it.field)
+                            } else if request.op == .gitCredential {
+                                row(L("Sign in to"), request.git?.display ?? "", mono: true)
+                                row(L("Credential"), "\(it.field) of \(it.entry)")
+                            } else if it.field.hasPrefix(AgentBridge.proxyItemPrefix) {
+                                // A local URL that forwards to the entry's API with its credential added.
+                                row("$\(it.name)", String(format: L("local proxy to %@, using %@"), String(it.field.dropFirst(AgentBridge.proxyItemPrefix.count)), it.entry))
+                            } else if it.field.hasPrefix(AgentBridge.tokenItemPrefix) {
                                 // A short-lived token minted from a token-source entry.
                                 row("$\(it.name)", String(format: L("new %@, made from %@"), String(it.field.dropFirst(AgentBridge.tokenItemPrefix.count)), it.entry))
                             } else {
@@ -195,12 +270,19 @@ struct AgentRequestView: View {
                         }
                     }
                     if let c = request.command, !c.isEmpty {
-                        row(L("Command"), c.map { $0.contains(" ") ? "'\($0)'" : $0 }.joined(separator: " "), mono: true)
+                        row([.sshSign, .gitCredential].contains(request.op) ? L("Command (as reported)") : L("Command"), c.map { $0.contains(" ") ? "'\($0)'" : $0 }.joined(separator: " "), mono: true)
                         row(L("In folder"), request.cwd ?? L("(not stated)"), mono: true)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            Text(mode == .reveal
+            if let w = gitWarning {
+                Label(w, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+            Text(request.op == .sshSign
+                 ? L("The key never leaves AgentBroker: it signs this one request. Where ssh is connecting comes from its command line and isn't checked.")
+                 : request.op == .gitCredential
+                 ? L("git gets the credential to sign in. AgentBroker can't stop a program that controls git from reading it (for example with tracing turned on), so allow this only for a git command you expect.")
+                 : mode == .reveal
                  ? ((request.mode ?? .inject) == .inject
                     ? L("This request didn't come from AgentBroker's own agentbroker-cli, so the secret can't be kept from the requester: approving gives it the value. Only allow this if you trust the request.")
                     : L("The value will be returned to the agent and may be stored in its conversation history. Only allow this if you trust the request."))
@@ -209,12 +291,17 @@ struct AgentRequestView: View {
                     : L("The secrets go only into the command's environment; the agent sees its output with the values redacted. Check the command: it could send the secrets elsewhere.")))
                 .font(.callout).foregroundStyle(mode == .reveal ? .orange : .secondary).fixedSize(horizontal: false, vertical: true)
             if grantsAllowed {
-                Toggle(L("Allow this exact command again for 15 minutes without asking"), isOn: $grant).font(.callout)
+                Toggle(request.op == .sshSign ? L("Allow logins with this key from this program for 15 minutes without asking")
+                       : L("Allow this exact command again for 15 minutes without asking"), isOn: $grant).font(.callout)
             }
             HStack {
                 Spacer()
                 Button(L("Deny")) { done(false, nil) }.keyboardShortcut(.cancelAction)
-                Button(mode == .reveal ? L("Reveal…") : (mode == .autofill ? L("Fill…") : (secondFactor ? L("Allow…") : L("Allow")))) { done(true, grant ? 15 : nil) }
+                // A native button, so the click can be checked against the button's own bounds.
+                AllowButton(title: mode == .reveal ? L("Reveal…") : (mode == .autofill ? L("Fill…") : (secondFactor ? L("Allow…") : L("Allow")))) { physical in
+                    allowTarget?.physical = physical
+                    done(true, grant ? 15 : nil)
+                }.fixedSize()
             }
         }
         .padding(20).frame(width: 640)
@@ -239,7 +326,10 @@ extension AuditRecord {
         op = req?.op.rawValue; mode = req?.mode?.rawValue
         let secretRefs = req?.refs?.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.service):\($0.value.field)" } ?? []
         let tokenRefs = req?.tokens?.sorted { $0.key < $1.key }.map { "\($0.key)=token from \($0.value.service)" } ?? []
-        refs = (secretRefs + tokenRefs).isEmpty ? nil : secretRefs + tokenRefs
+        let proxyRefs = req?.proxies?.sorted { $0.key < $1.key }.map { "\($0.key)=proxy to \($0.value)" } ?? []
+        let gitRefs = req?.git.map { ["git=\($0.display)"] } ?? []
+        let all = secretRefs + tokenRefs + proxyRefs + gitRefs
+        refs = all.isEmpty ? nil : all
         reason = req?.reason; command = req?.command
         self.decision = decision; self.method = method; self.entries = entries; self.detail = detail
     }
@@ -369,8 +459,21 @@ private struct AgentSettingsTab: View {
     @State private var enabled = AgentBridge.shared.isEnabled
     @State private var grantsOn = AppPrefs.shared.boolDefault("AgentGrantsEnabled", false)
     @State private var activityOn = AgentBridge.activityReadable
+    @State private var sshOn = AgentSSHAgent.enabled
+    @State private var copied = ""
     @State private var defaultDB = AgentBridge.defaultDatabasePath ?? ""
     @State private var refresh = 0
+    private func copyRow(_ label: String, _ command: String) -> some View {
+        LabeledContent(label) {
+            HStack {
+                Text(command).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                Button(copied == command ? L("Copied") : L("Copy")) {
+                    NSPasteboard.general.clearContents(); NSPasteboard.general.setString(command, forType: .string); copied = command
+                }
+            }
+        }
+    }
+
     var openDatabases: [(name: String, path: String)] {
         AppController.shared.windows.compactMap { wc in wc.session.url.map { (wc.session.displayName + " — " + $0.lastPathComponent, $0.path) } }
     }
@@ -399,6 +502,21 @@ private struct AgentSettingsTab: View {
                     Button(L("Show Access Log")) { AccessLogWindow.show(source: "agent") }
                 }
             }
+            Section {
+                Toggle(L("SSH agent: let ssh and git use SSH keys kept in entries agents may use"), isOn: $sshOn)
+                    .onChange(of: sshOn) { AgentSSHAgent.enabled = sshOn }
+                    .disabled(!enabled)
+                Text(L("Put the private key (OpenSSH format) in a custom field such as \"SSH Private Key\"; if it has a passphrase, make that the entry's password. Each signature is approved here; the key never leaves AgentBroker."))
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                copyRow(L("Shell"), "export SSH_AUTH_SOCK=\"$HOME" + AgentSSHAgent.socketPath.dropFirst(NSHomeDirectory().count) + "\"")
+                copyRow(L("~/.ssh/config"), "IdentityAgent \"" + AgentSSHAgent.socketPath.replacingOccurrences(of: NSHomeDirectory(), with: "~") + "\"")
+            } header: { Text(L("SSH agent")) }
+            Section {
+                Text(L("git asks AgentBroker for the login of the entry whose URL is the repository's host (https://github.com for GitHub). A GitHub App token source gives git a new 1-hour token instead. Each sign-in needs Touch ID."))
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                copyRow(L("One command"), "git -c credential.helper= -c credential.helper=" + ClaudeSkillInstaller.shellQuote("!" + ClaudeSkillInstaller.shellQuote(AgentInstall.cliPath ?? "agentbroker-cli") + " git-credential") + " push")
+                copyRow(L("This repository"), "git config credential.helper '' && git config --add credential.helper " + ClaudeSkillInstaller.shellQuote("!" + ClaudeSkillInstaller.shellQuote(AgentInstall.cliPath ?? "agentbroker-cli") + " git-credential"))
+            } header: { Text(L("git credential helper")) }
             Section {
                 let rows = AppController.shared.windows.map(\.session).filter { !$0.isLocked }
                     .flatMap { s in AgentAccess.allowedEntries(in: s).map { (s, $0) } }
@@ -478,12 +596,12 @@ private struct AgentClientsTab: View {
     var body: some View {
         Form {
             Section {
-                Text(L("The agentbroker skill teaches coding agents to get credentials from AgentBroker: injected into commands by default, passed as files through pipes instead of temporary files, short-lived tokens from token sources, and revealed only as a last resort. It can also check the access log. You still approve every request."))
+                Text(L("The agentbroker skill teaches coding agents to get credentials from AgentBroker: injected into commands by default, passed as files through pipes instead of temporary files, short-lived tokens from token sources, local proxies to HTTP APIs, the SSH agent and git sign-ins, and revealed only as a last resort. It can also check the access log. You still approve every request."))
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 ForEach(ClaudeSkillInstaller.Client.allCases) { c in skillRow(c) }
             } header: { Text(L("Skill")) }
             Section(L("MCP server")) {
-                Text(L("Tools: list_services, run_with_secrets (inject; files through pipes; short-lived tokens from token sources), read_activity (the access log) and reveal_secret."))
+                Text(L("Tools: list_services, run_with_secrets (inject; files through pipes; short-lived tokens from token sources; local proxies to HTTP APIs), read_activity (the access log) and reveal_secret."))
                     .font(.callout).foregroundStyle(.secondary)
                 commandRow("Claude Code", "claude mcp add agentbroker -- \(ClaudeSkillInstaller.shellQuote(cli)) mcp")
                 commandRow("Codex", "codex mcp add agentbroker -- \(ClaudeSkillInstaller.shellQuote(cli)) mcp")
@@ -580,4 +698,28 @@ extension MainWindowController {
     }
 
     @objc func showAgentAccess(_ sender: Any?) { AgentAccessWindow.show() }
+}
+
+
+/// Allow as an AppKit button: its action sees the event that pressed it, checked against the
+/// button's own bounds. A press through Accessibility
+/// sends no such event, so it reports false and Touch ID / the password is asked for.
+struct AllowButton: NSViewRepresentable {
+    let title: String
+    let action: (_ physical: Bool) -> Void
+
+    func makeNSView(context: Context) -> NSButton {
+        let b = NSButton(title: title, target: context.coordinator, action: #selector(Coordinator.pressed(_:)))
+        b.bezelStyle = .push
+        // No Return shortcut: a prompt appearing while you type elsewhere mustn't take a Return as Allow.
+        return b
+    }
+    func updateNSView(_ b: NSButton, context: Context) { b.title = title; context.coordinator.action = action }
+    func makeCoordinator() -> Coordinator { Coordinator(action: action) }
+
+    final class Coordinator: NSObject {
+        var action: (Bool) -> Void
+        init(action: @escaping (Bool) -> Void) { self.action = action }
+        @objc func pressed(_ sender: NSButton) { action(AgentAuthorization.isPhysical(NSApp.currentEvent, on: sender)) }
+    }
 }

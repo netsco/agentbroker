@@ -29,11 +29,15 @@ final class AgentBridge {
     /// The bridge also serves the AutoFill extension when AutoFill is set up.
     var autoFillEnabled: Bool { AutoFillManager.shared.isAvailable && AutoFillManager.shared.databasePath != nil }
 
-    func startIfEnabled() { if isEnabled || autoFillEnabled || Self.browserExtensionEnabled { start() } }
+    func startIfEnabled() {
+        if isEnabled || autoFillEnabled || Self.browserExtensionEnabled { start() }
+        AgentSSHAgent.shared.startIfEnabled()
+    }
 
     func setEnabled(_ on: Bool) {
         AppPrefs.shared.set("AgentAccessEnabled", on)
         if on || autoFillEnabled || Self.browserExtensionEnabled { start() } else { stop() }
+        AgentSSHAgent.shared.startIfEnabled()
     }
 
     /// Where the socket lives: the app-group container when signed (so the sandboxed
@@ -148,6 +152,8 @@ final class AgentBridge {
     func handle(_ req: AgentProtocol.Request, peer: PeerInfo, unlocked: Set<String> = []) -> AgentProtocol.Response {
         if [.autofillList, .autofill, .autofillSearch, .autofillCreate, .autofillCode].contains(req.op) { return handleAutoFill(req, peer: peer) }
         if req.op == .activity { return handleActivity(req, peer: peer) }
+        // Only the SSH agent's own queued signatures (an unguessable id) get anywhere here.
+        if req.op == .sshSign { return AgentSSHAgent.shared.handleSign(req) }
         guard isEnabled else {
             return .init(status: .denied, message: "AI agent access is turned off in AgentBroker (Manage › AI Agents…).")
         }
@@ -169,6 +175,10 @@ final class AgentBridge {
             return .init(status: .ok, message: "AgentBroker agent bridge v\(AgentProtocol.version)")
         case .revokeTokens, .activity:
             return .init(status: .error, message: "unreachable")
+        case .sshSign:
+            return .init(status: .error, message: "unreachable")
+        case .gitCredential:
+            return handleGitCredential(req, peer: peer, session: s, allowed: allowed)
         case .autofillList, .autofill, .autofillSearch, .autofillCreate, .autofillCode:
             return .init(status: .error, message: "unreachable")
         case .list:
@@ -180,8 +190,8 @@ final class AgentBridge {
             logRecord(.init(event: "list", peer: peer, req: req, decision: "allowed"))
             return .init(status: .ok, services: allowed.map { e in
                 let r = s.db.base(of: e).flatMap { b -> Entry? in if case .shortcut = e.kind { b } else { nil } } ?? e
-                if let p = TokenSource.provider(of: r) {
-                    var info = AgentProtocol.ServiceInfo(name: e.title, group: e.group, url: r.url, username: "", fields: ["token:" + p.rawValue])
+                if let kinds = CredentialKinds.listedFields(r) {
+                    var info = AgentProtocol.ServiceInfo(name: e.title, group: e.group, url: r.url, username: "", fields: kinds)
                     info.database = s.displayName
                     return info
                 }
@@ -194,9 +204,12 @@ final class AgentBridge {
                 return info
             })
         case .secrets:
-            let refs = req.refs ?? [:], tokenSpecs = req.tokens ?? [:]
-            guard !refs.isEmpty || !tokenSpecs.isEmpty, refs.count + tokenSpecs.count <= 20 else { return .init(status: .error, message: "No secrets requested.") }
-            guard Set(refs.keys).isDisjoint(with: tokenSpecs.keys) else { return .init(status: .error, message: "A variable is named twice.") }
+            let refs = req.refs ?? [:], tokenSpecs = req.tokens ?? [:], proxySpecs = req.proxies ?? [:]
+            guard !refs.isEmpty || !tokenSpecs.isEmpty || !proxySpecs.isEmpty, refs.count + tokenSpecs.count + proxySpecs.count <= 20 else {
+                return .init(status: .error, message: "No secrets requested.")
+            }
+            let allNames = Array(refs.keys) + Array(tokenSpecs.keys) + Array(proxySpecs.keys)
+            guard Set(allNames).count == allNames.count else { return .init(status: .error, message: "A variable is named twice.") }
             // AutoFill has its own, signature-checked operations; it can't be claimed here.
             guard req.mode != .autofill else {
                 logRecord(.init(event: "request", peer: peer, req: req, decision: "rejected", detail: "autofill mode on a secrets request"))
@@ -233,11 +246,11 @@ final class AgentBridge {
                     logRecord(.init(event: "request", peer: peer, req: req, decision: "not-found", detail: why))
                     return .init(status: .notFound, message: why)
                 }
-                // A token source's stored credential is never handed out, only tokens made from it.
-                // Aliases share the base's password, shortcuts all of it: check both.
-                if TokenSource.isTokenSource(c[0]) || s.db.base(of: c[0]).map(TokenSource.isTokenSource) == true {
-                    logRecord(.init(event: "request", peer: peer, req: req, decision: "rejected", entries: [c[0].title], detail: "token source requested as a secret"))
-                    return .init(status: .denied, message: "\"\(c[0].title)\" is a token source: ask for a token from it (agentbroker-cli exec --token), not its stored credential.")
+                // Token sources, proxy entries and SSH keys are only used by AgentBroker, never
+                // handed out. Aliases share the base's password, shortcuts all of it: check both.
+                if let why = CredentialKinds.useOnly(c[0]) ?? s.db.base(of: c[0]).flatMap(CredentialKinds.useOnly) {
+                    logRecord(.init(event: "request", peer: peer, req: req, decision: "rejected", entries: [c[0].title], detail: "use-only entry requested as a secret"))
+                    return .init(status: .denied, message: "\"\(c[0].title)\" " + why)
                 }
                 resolved.append((name, ref, c[0]))
             }
@@ -268,6 +281,29 @@ final class AgentBridge {
                     }
                 }
             }
+            // Proxies: like tokens, only for our own agentbroker-cli running a command.
+            var proxies: [(name: String, entry: Entry, config: ProxyConfig)] = []
+            if !proxySpecs.isEmpty {
+                guard mode == .inject else {
+                    logRecord(.init(event: "request", peer: peer, req: req, decision: "rejected", detail: "proxy requested outside inject"))
+                    return .init(status: .denied, message: "Proxies are only given to a command run by agentbroker-cli exec.")
+                }
+                for (name, service) in proxySpecs.sorted(by: { $0.key < $1.key }) {
+                    let c = AgentMatcher.candidates(service, in: allowed).filter { e in
+                        ProxyConfig.isProxy(s.db.base(of: e).flatMap { b -> Entry? in if case .shortcut = e.kind { b } else { nil } } ?? e)
+                    }
+                    guard c.count == 1 else {
+                        let why = c.isEmpty ? "No proxy entry available to agents matches \"\(service)\" (it needs a Proxy URL field)." : "\"\(service)\" matches \(c.count) proxy entries; use Group.Title."
+                        logRecord(.init(event: "request", peer: peer, req: req, decision: "not-found", detail: why))
+                        return .init(status: .notFound, message: why)
+                    }
+                    let src = s.db.base(of: c[0]).flatMap { b -> Entry? in if case .shortcut = c[0].kind { b } else { nil } } ?? c[0]
+                    do { proxies.append((name, c[0], try ProxyConfig(entry: src))) } catch {
+                        logRecord(.init(event: "request", peer: peer, req: req, decision: "invalid", entries: [c[0].title], detail: error.localizedDescription))
+                        return .init(status: .error, message: error.localizedDescription)
+                    }
+                }
+            }
             // A grant covers exactly: requesting process chain, command, working directory,
             // and each variable name → entry/field.
             // …plus the program's file fingerprint and the PATH it runs with.
@@ -281,17 +317,18 @@ final class AgentBridge {
             var how = "grant"
             // Minting always needs the user: grants never cover tokens, nor entries chosen in
             // the picker (the choice itself must be approved).
-            if !(mode == .inject && tokens.isEmpty && picked.isEmpty && AgentGrants.shared.isGranted(grantKey)) {
+            if !(mode == .inject && tokens.isEmpty && proxies.isEmpty && picked.isEmpty && AgentGrants.shared.isGranted(grantKey)) {
                 let items = resolved.map { ($0.name, $0.ref.field, $0.entry) }
                     + tokens.map { ($0.name, Self.tokenItemPrefix + $0.token.summary, $0.entry) }
+                    + proxies.map { ($0.name, Self.proxyItemPrefix + $0.config.summary, $0.entry) }
                 let focus = returnFocus
                 returnFocus = nil   // ask() hands it back itself
                 // Unlocked for this request just now: the approval needs only the Allow click.
                 let afterUnlock = mode == .inject && peer.isBundledAgentHelper
                     && s.url.map { unlocked.contains($0.standardizedFileURL.path) } == true
                 guard let decision = AgentAuthorization.ask(request: req, mode: mode, peer: peer, items: items, session: s,
-                                                            returnFocus: focus, allowGrant: picked.isEmpty, afterUnlock: afterUnlock) else {
-                    logRecord(.init(event: "request", peer: peer, req: req, decision: "denied", entries: resolved.map { $0.entry.title } + tokens.map { $0.entry.title }))
+                                                            returnFocus: focus, allowGrant: picked.isEmpty && proxies.isEmpty, afterUnlock: afterUnlock) else {
+                    logRecord(.init(event: "request", peer: peer, req: req, decision: "denied", entries: resolved.map { $0.entry.title } + tokens.map { $0.entry.title } + proxies.map { $0.entry.title }))
                     return .init(status: .denied, message: "The user denied the request.")
                 }
                 how = decision.method
@@ -300,7 +337,7 @@ final class AgentBridge {
                     logRecord(.init(event: "request", peer: peer, req: req, decision: "locked", detail: "locked during approval"))
                     return .init(status: .locked, message: "The database was locked.")
                 }
-                if let minutes = decision.grantMinutes, mode == .inject, tokens.isEmpty, picked.isEmpty { AgentGrants.shared.grant(grantKey, minutes: minutes) }
+                if let minutes = decision.grantMinutes, mode == .inject, tokens.isEmpty, proxies.isEmpty, picked.isEmpty { AgentGrants.shared.grant(grantKey, minutes: minutes) }
             }
             // Approved: entries chosen with "from now on" join the list agents may use.
             for (id, remember) in picked where remember && !AgentAccess.isAllowed(id, in: s) { AgentAccess.set(id, allowed: true, in: s) }
@@ -311,7 +348,8 @@ final class AgentBridge {
                 guard let fresh = s.entry(r0.entry.uuid) else { return .init(status: .notFound, message: "The entry no longer exists.") }
                 // Re-check on the live entry: it (or an alias's base) may have become a token
                 // source, or lost agent access, while the prompt was open.
-                guard AutoFillShared.fillable(fresh, in: s.db), AgentAccess.isAllowed(fresh.uuid, in: s) || picked[fresh.uuid] != nil else {
+                guard AutoFillShared.fillable(fresh, in: s.db), AgentAccess.isAllowed(fresh.uuid, in: s) || picked[fresh.uuid] != nil,
+                      CredentialKinds.useOnly(fresh) == nil, s.db.base(of: fresh).flatMap(CredentialKinds.useOnly) == nil else {
                     logRecord(.init(event: "request", peer: peer, req: req, decision: "rejected", entries: [fresh.title], detail: "entry changed during approval"))
                     return .init(status: .denied, message: "\"\(fresh.title)\" changed while the request was open.")
                 }
@@ -331,8 +369,24 @@ final class AgentBridge {
                 s.noteAccess(r.entry.uuid)
             }
             logRecord(.init(event: "request", peer: peer, req: req, decision: "approved", method: how,
-                            entries: resolved.map { $0.entry.title } + tokens.map { $0.entry.title }))
-            guard !tokens.isEmpty else { return .init(status: .ok, values: values) }
+                            entries: resolved.map { $0.entry.title } + tokens.map { $0.entry.title } + proxies.map { $0.entry.title }))
+            guard !tokens.isEmpty || !proxies.isEmpty else { return .init(status: .ok, values: values) }
+            // Proxies, from the live entries: same configuration as approved, credential read now.
+            var proxyJobs: [PendingMint.Proxy] = []
+            for p in proxies {
+                guard let fresh = s.entry(p.entry.uuid) else { return .init(status: .notFound, message: "The entry no longer exists.") }
+                let src = s.db.base(of: fresh).flatMap { b -> Entry? in if case .shortcut = fresh.kind { b } else { nil } } ?? fresh
+                guard AgentAccess.isAllowed(fresh.uuid, in: s), let cfg = try? ProxyConfig(entry: src), cfg == p.config else {
+                    return .init(status: .denied, message: "\"\(fresh.title)\" changed while the request was open. Try again.")
+                }
+                let password = s.db.resolvedPassword(fresh)
+                guard !password.isEmpty else { return .init(status: .notFound, message: "\"\(fresh.title)\" has no password for the proxy to send.") }
+                let header = cfg.headerValue(username: src.username, password: password)
+                let basic = Data("\(src.username):\(password)".utf8).base64EncodedString()
+                proxyJobs.append(.init(name: p.name, entry: fresh.title, config: cfg, header: header,
+                                       mask: [header, basic, password].sorted { $0.count > $1.count }))
+                s.noteAccess(fresh.uuid)
+            }
             // Mint after approval, from the live entries (never values captured before the prompt).
             var jobs: [PendingMint.Job] = []
             for t in tokens {
@@ -352,7 +406,7 @@ final class AgentBridge {
                 s.noteAccess(fresh.uuid)
             }
             let label = Self.tokenLabel(reason: req.reason, command: req.command, minutes: tokens.map(\.token.ttlMinutes).max() ?? 15)
-            pendingMint = PendingMint(values: values, jobs: jobs, label: label, session: s, peer: peer, request: req)
+            pendingMint = PendingMint(values: values, jobs: jobs, label: label, session: s, peer: peer, request: req, proxies: proxyJobs)
             return .init(status: .ok, message: Self.pendingMintMarker)
         }
     }
@@ -513,7 +567,7 @@ extension AgentBridge {
         // databases aren't open yet: it waits in the same queue while they're unlocked.
         let wantsOpen = [.autofillList, .autofillSearch].contains(req.op) && (peer.isOurAutoFillExtension || peer.isBrowserHost)
             && !AppController.knownClosed.isEmpty
-        if wantsOpen || [.secrets, .autofill, .autofillCode, .autofillCreate].contains(req.op) {
+        if wantsOpen || [.secrets, .gitCredential, .sshSign, .autofill, .autofillCode, .autofillCreate].contains(req.op) {
             promptQueue.append((req, peer, reply))
             pumpPrompts()
             return
@@ -561,11 +615,11 @@ extension AgentBridge {
         let closed = AppController.knownClosed
         guard !closed.isEmpty else { then([]); return }
         switch req.op {
-        case .secrets:
+        case .secrets, .gitCredential:
             // Only a request that could actually be served may open a database: our own
             // agent helper, with something requested, not claiming AutoFill.
             guard isEnabled, peer.isBundledAgentHelper, req.mode != .autofill,
-                  !(req.refs ?? [:]).isEmpty || !(req.tokens ?? [:]).isEmpty,
+                  !(req.refs ?? [:]).isEmpty || !(req.tokens ?? [:]).isEmpty || !(req.proxies ?? [:]).isEmpty || req.git != nil,
                   case .error = target(for: req) else { then([]); return }
             let pick: [(url: URL, readOnly: Bool)]
             if let want = req.database?.lowercased(), !want.isEmpty {

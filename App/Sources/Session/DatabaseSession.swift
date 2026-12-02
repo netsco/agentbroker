@@ -177,6 +177,9 @@ final class DatabaseSession: ObservableObject {
     /// Incremented on every lock: work that started before a lock (e.g. a pending
     /// AI-agent approval) compares generations and gives up if they differ.
     private(set) var lockGeneration = 0
+    /// When you last proved you're here for this database: opening or unlocking it, or
+    /// approving a request with Touch ID or a password. Cleared on lock, sleep and screen lock.
+    var lastUserAuth: Date? = Date()
     /// Unsaved changes kept *encrypted* (with the master password) when the
     /// pre-lock save failed; restored, still unsaved, on unlock.
     private var sealedUnsaved: Data?
@@ -209,6 +212,7 @@ final class DatabaseSession: ObservableObject {
         ReportMenu.shared.clearAll()           // reports may contain entry details
         document.forgetPassphrase()            // re-authenticated against the file on unlock
         lockGeneration += 1
+        lastUserAuth = nil
         nameWhileLocked = displayName
         db = PasswordDatabase(file: PWSV3File(header: [], records: []))
         undoManager.removeAllActions()
@@ -231,6 +235,7 @@ final class DatabaseSession: ObservableObject {
             changedSinceSave = []
         }
         isLocked = false
+        lastUserAuth = Date()
         changed.send()
         if let e = lastError, isDirty {
             Alerts.error(L("Your changes couldn't be saved before locking"),

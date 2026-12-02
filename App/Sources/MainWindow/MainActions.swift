@@ -222,6 +222,21 @@ extension MainWindowController: NSMenuItemValidation, NSMenuDelegate, NSToolbarI
             return
         }
         let readOnly = session.isReadOnly || e.isProtected
+        // Token sources open in their guided sheet, which can hand over to the full editor.
+        if !readOnly, TokenSource.isTokenSource(e), editTokenSource(e, allFields: { [weak self] in
+            guard let self, let now = self.session.db.entries.first(where: { $0.uuid == e.uuid }) else { return }
+            self.editEntryInFull(now)
+        }) {
+            session.noteAccess(e.uuid)
+            return
+        }
+        editEntryInFull(e)
+    }
+
+    /// The ordinary entry editor, whatever the entry is.
+    func editEntryInFull(_ e: Entry) {
+        guard let w = window else { return }
+        let readOnly = session.isReadOnly || e.isProtected
         EntryEditorPanel.present(on: w, session: session, entry: e, isNew: false, readOnly: readOnly) { [weak self] saved in
             guard let self, let saved, saved != e else { return }
             self.session.perform(L("Edit Entry"), touched: [saved.uuid]) { $0.update(saved) }

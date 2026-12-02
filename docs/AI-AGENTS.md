@@ -56,8 +56,10 @@ its command finishes** (also when the database locks and at quit; its expiry is 
 Create one from Manage › AI Agents… › **New Token Source**. The setup sheet asks only for what
 the provider needs (for Cloudflare: user or account-owned token, then the Account ID only for
 the latter; zones as name and Zone ID), checks it before saving, and **Test** makes a
-one-minute token with every allowed permission and revokes it. The entry is saved with the
-fields below and allowed for agents; edit it later in the ordinary entry editor.
+one-minute token with every allowed permission and revokes it (if revoking fails, AgentBroker
+keeps retrying until the token expires, and again at quit). The entry is saved with the fields
+below and allowed for agents. **Edit** on a token source opens the same sheet, which keeps the
+entry's username, notes and other fields; **Edit All Fields…** there opens the ordinary editor.
 Configuration is in custom fields, so the file still opens in Password Safe on Windows:
 
 | Field | Meaning |
@@ -89,10 +91,95 @@ Hetzner Cloud has no API for creating tokens; keep its token as an ordinary entr
 Everything in one `exec` (or one `run_with_secrets` call: its `tokens` argument) is approved
 in **one prompt**, which lists each secret and each token's provider, permissions, resources
 and lifetime. Rules:
-- A token source can't be requested as a secret (`get`, `--env`): only tokens from it.
+- A token source can't be requested as a secret (`get`, `--env`): only tokens from it. The same
+  goes for proxy entries and entries holding an SSH key.
 - Tokens are only for commands run by the bundled agentbroker-cli (inject), never revealed.
 - Grants never cover a request with tokens: each one needs your approval.
 - The log records each mint and revocation with the provider's token id, never the value.
+
+## HTTP proxy: the agent calls the API, AgentBroker adds the credential
+
+Give an entry a **Proxy URL** custom field (https, e.g. `https://api.github.com`; plain http
+only to this Mac), and its password as the credential. Optional fields:
+
+| Field | Default | |
+|---|---|---|
+| Proxy Header | `Authorization: Bearer {password}` | `{password}`, `{username}` and `{basic}` (base64 of username:password) are filled in |
+| Proxy Methods | `GET, HEAD` | add `POST` etc. as needed |
+| Proxy Paths | everything | `*` within a path segment, `**` across segments, e.g. `/repos/acme/**` |
+
+`agentbroker-cli exec --proxy API="GitHub API" -- …` (MCP: `proxies`) puts a local URL such as
+`http://127.0.0.1:PORT/<random>` in `$API`. Each request to it is checked against the methods
+and paths, then sent to the Proxy URL with the header added; the client's own `Authorization`,
+cookies, hop-by-hop headers and headers that servers may read as another method or path
+(`X-HTTP-Method-Override`, `X-Original-URL`, `X-Forwarded-*`…) are dropped, redirects are passed back rather than followed, the
+credential is masked in responses, and each request is logged. Paths with `..`, `//`, `@` or
+encoded slashes or dots are refused. The URL stops working when the command finishes, when its
+process exits, when the database locks or closes, and at quit. Like tokens, proxies are never
+covered by grants, and the entry's password can't be requested as a secret.
+
+## SSH agent
+
+Turn it on in Manage › AI Agents… › Access › **SSH agent**, then point ssh at it:
+`export SSH_AUTH_SOCK="$HOME/Library/Application Support/AgentBroker/ssh-agent.sock"`, or
+`IdentityAgent` in `~/.ssh/config`. Keys are OpenSSH private keys (ed25519, ECDSA or RSA)
+in a custom field such as **SSH Private Key** of an entry agents may use; for a key with a
+passphrase, make the passphrase the entry's password.
+
+- Listing keys (`ssh-add -L`) never prompts; only open, unlocked databases are listed.
+- Each signature is approved, showing the key and what is being signed: a login as a named
+  user, or an `ssh-keygen -Y sign` signature (git commit signing) with its namespace. Other
+  data is refused. Where ssh says it's connecting comes from its command line and isn't
+  verified (the data signed doesn't name the host).
+- Logins can be covered by a 15-minute grant for the same program and key, if grants are on;
+  otherwise each signature is approved. Turning the SSH agent off also ends connections
+  already open.
+- The key is decrypted only to sign, from the live entry, after approval. Adding, removing
+  and locking keys through the agent are refused. Entries holding a key can't be requested as
+  secrets.
+
+## git: use SSH remotes first
+
+For git, prefer **SSH remotes with the SSH agent** (`git@github.com:owner/repo.git`): git signs
+in with a key that never leaves AgentBroker, and each sign-in is approved. Commit signing with
+an SSH key (`gpg.format=ssh`) goes through the agent the same way.
+
+## git credential helper (HTTPS)
+
+For hosts reached only over HTTPS. Prefer a GitHub App token source for github.com, so what
+git receives is a token that expires within the hour.
+
+    git -c credential.helper= -c credential.helper='!"/Applications/AgentBroker.app/Contents/MacOS/agentbroker-cli" git-credential' push
+
+or, for one repository, `git config credential.helper ''` then
+`git config --add credential.helper '!…agentbroker-cli git-credential'` (both are in Manage › AI
+Agents… › Access). The empty entry matters: after a sign-in git gives the login to every helper
+to store, so AgentBroker refuses to answer while any other helper (osxkeychain, store, gh…)
+would be called for that host. git asks AgentBroker for the login; the entry used is the
+one agents may use whose **URL is exactly the remote's host** (and port), never a parent or
+child domain; with several, put the username in the remote URL. A **GitHub App token source**
+answers for github.com with a new token valid for an hour (limited to the repository when
+git sends the path, `credential.useHttpPath`), revoked when git finishes.
+
+What it protects and what it doesn't: the credential never appears in the agent's command,
+environment or transcript. But git receives it, and a program that controls git can make git
+reveal it. AgentBroker reads git's settings for the remote (with git's own `-c` options and
+environment) and refuses when another credential helper would get a copy, certificate checks are
+off, a different certificate authority is set, or tracing would print the login
+(`GIT_TRACE_REDACT=0`). It answers only git's HTTP transport signing in, never `git credential
+fill` or a direct call; both git and its transport must be an installed git (Command Line
+Tools, Xcode or Homebrew), and the transport must be connected to the host asked about.
+Grants and the 10-minute click window never cover it. A program that fakes being git can still get
+the answer (Homebrew's git folders are writable by your user account, so a program running as
+you could put a fake git there), which is why SSH remotes come first. Prefer a GitHub
+App token source, so anything leaked expires within the hour.
+
+## Testing locally
+
+`tools/e2e-credentials.sh [git|proxy|ssh]` checks all three against local targets only: a
+git smart-HTTP server and a JSON API on 127.0.0.1, and a user-mode `sshd`. It makes a
+throwaway database (`.scratch/e2e-credentials/E2E.psafe3`), opens it in the installed app,
+and reports PASS/FAIL while you approve each prompt.
 
 ## Security model
 - **Inject by default**: secrets go into the child process's environment; the agent
@@ -103,6 +190,16 @@ and lifetime. Rules:
   own, more explicit prompt.
 - **Per-request authorisation**, then Touch ID / password, so a synthesised click
   isn't enough. Unanswered requests are denied after 2 minutes.
+- **Recently authenticated: a click is enough.** For 10 minutes after you open or unlock a
+  database, or approve one of its requests with Touch ID or a password, Allow alone approves
+  its requests (exec, proxies, tokens, SSH signatures), but only if a real mouse click lands
+  on the Allow button itself (Allow has no keyboard shortcut, so a prompt that appears while
+  you're typing can't take a keypress as approval). A press made through Accessibility, an
+  event posted by a program, a click elsewhere in the prompt, or reusing one event twice still
+  asks for Touch ID or the password. Reveals and git sign-ins always ask, because the value
+  leaves AgentBroker. The window ends
+  when the database locks, the Mac sleeps or the screen locks; the log records these
+  approvals as "physical click".
 - Optional **15-minute grants** (off by default): inject only, exact same client
   executable + command + entries/fields; cleared on lock, sleep and quit;
   listed with Revoke in Manage › AI Agents… › Access.

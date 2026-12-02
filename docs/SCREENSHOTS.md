@@ -8,7 +8,7 @@ Retake them with `tools/screenshots.sh` (see the script for the demo databases i
 
 ### Approval prompt
 
-One prompt for everything a command needs: a secret and a new Cloudflare token (permission, zones, lifetime), with the command and folder. Allow needs Touch ID or your password.
+One prompt for everything a command needs: a secret and a new Cloudflare token (permission, zones, lifetime), with the command and folder. Shortly after you unlock the database a click on Allow is enough; otherwise Allow… asks for Touch ID or your password.
 
 | Light | Dark |
 |---|---|
@@ -16,7 +16,7 @@ One prompt for everything a command needs: a secret and a new Cloudflare token (
 
 ### AI Agents › Access
 
-The main switch, default database, optional grants, reading the log, and the entries agents may request, including token sources.
+The main switch, default database, optional grants, reading the log, the SSH agent and git credential helper, and the entries agents may request, including token sources.
 
 | Light | Dark |
 |---|---|
@@ -24,7 +24,7 @@ The main switch, default database, optional grants, reading the log, and the ent
 
 ### New token source
 
-A Cloudflare token source in the entry editor; the limits are custom fields (New Token Source sets them up in a guided sheet).
+A Cloudflare token source in the guided sheet that New Token Source and Edit open: the parent token's requirements, then the limits agents must stay within.
 
 | Light | Dark |
 |---|---|
