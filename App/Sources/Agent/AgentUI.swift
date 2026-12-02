@@ -508,7 +508,7 @@ private struct AgentSettingsTab: View {
                     .disabled(!enabled)
                 Text(L("Put the private key (OpenSSH format) in a custom field such as \"SSH Private Key\"; if it has a passphrase, make that the entry's password. Each signature is approved here; the key never leaves AgentBroker."))
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                copyRow(L("Shell"), "export SSH_AUTH_SOCK=" + ClaudeSkillInstaller.shellQuote(AgentSSHAgent.socketPath))
+                copyRow(L("Shell"), "export SSH_AUTH_SOCK=\"$HOME" + AgentSSHAgent.socketPath.dropFirst(NSHomeDirectory().count) + "\"")
                 copyRow(L("~/.ssh/config"), "IdentityAgent \"" + AgentSSHAgent.socketPath.replacingOccurrences(of: NSHomeDirectory(), with: "~") + "\"")
             } header: { Text(L("SSH agent")) }
             Section {
