@@ -27,6 +27,12 @@ final class EditorSheet {
     }
 
     private var lockWatch: AnyCancellable?
+    private var draftWatch: AnyCancellable?
+
+    /// Runs `keep` as the database starts locking, before the sheet closes (see `closeOnLock`).
+    func onWillLock(_ session: DatabaseSession, _ keep: @escaping () -> Void) {
+        draftWatch = session.willLock.first().sink { _ in keep() }
+    }
 
     /// Ends the sheet (via `onLock`) if the database locks while it is up,
     /// so no decrypted data stays on screen.
@@ -35,7 +41,7 @@ final class EditorSheet {
     }
 
     func close() {
-        lockWatch = nil
+        lockWatch = nil; draftWatch = nil
         if let p = parent { p.endSheet(window) } else { window.orderOut(nil) }
         // Break the view → sheet reference cycle.
         DispatchQueue.main.async { [host] in host.window?.contentViewController = nil }

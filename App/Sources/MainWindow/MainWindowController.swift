@@ -382,6 +382,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 try self.session.unlock(passphrase: pass)
                 if let u = self.session.url { SavedUnlock.opened(u, passphrase: pass) }
                 self.expandInitially()
+                if self.session.openedLocked { self.session.openedLocked = false; ExpiryWarning.checkOnOpen(session: self.session) }
+                self.reopenDrafts()
             } catch {
                 if case PWSError.wrongPassphrase = error, let u = self.session.url { _ = SavedUnlock.failed(u) }
                 Alerts.error(error.localizedDescription)
@@ -422,10 +424,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// Asks to save unsaved changes. Returns false to cancel.
     func confirmClose() -> Bool {
-        if session.hasLockedUnsavedChanges {
+        if session.hasLockedUnsavedChanges || session.hasLockedDrafts {
             let a = NSAlert()
-            a.messageText = String(format: L("%@ is locked with changes that couldn't be saved."), session.displayName)
-            a.informativeText = L("Unlock it to save them, or discard them. They're kept encrypted until then.")
+            a.messageText = session.hasLockedUnsavedChanges
+                ? String(format: L("%@ is locked with changes that couldn't be saved."), session.displayName)
+                : String(format: L("%@ is locked with an entry you were still editing."), session.displayName)
+            a.informativeText = session.hasLockedUnsavedChanges
+                ? L("Unlock it to save them, or discard them. They're kept encrypted until then.")
+                : L("Unlock it to finish the entry, or discard your edits. They're kept encrypted until then.")
             a.addButton(withTitle: L("Unlock…")); a.addButton(withTitle: L("Cancel")); a.addButton(withTitle: L("Discard Changes"))
             a.buttons[2].hasDestructiveAction = true
             switch a.runModal() {
@@ -433,6 +439,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             case .alertThirdButtonReturn: return true
             default: return false
             }
+        }
+        if !session.isLocked, session.hasPendingDrafts {
+            let a = NSAlert()
+            a.messageText = String(format: L("%@ has entry edits you haven't finished."), session.displayName)
+            a.informativeText = L("They were kept when the database locked. Close anyway and discard them?")
+            a.addButton(withTitle: L("Cancel")); a.addButton(withTitle: L("Discard Edits"))
+            a.buttons[1].hasDestructiveAction = true
+            guard a.runModal() == .alertSecondButtonReturn else { return false }
+            session.discardDrafts()
         }
         guard session.isDirty, !session.isLocked, !session.isReadOnly else { return true }
         let a = NSAlert()

@@ -585,7 +585,7 @@ extension MainWindowController: NSMenuItemValidation, NSMenuDelegate, NSToolbarI
         guard let w = window else { return }
         while let sheet = w.attachedSheet { w.endSheet(sheet); sheet.orderOut(nil) }
         if w.isVisible { w.performClose(nil); return }
-        if session.isDirty || session.hasLockedUnsavedChanges { w.makeKeyAndOrderFront(nil) }
+        if session.isDirty || session.hasLockedUnsavedChanges || session.hasLockedDrafts { w.makeKeyAndOrderFront(nil) }
         guard confirmClose() else { return }
         w.close()
     }
@@ -606,10 +606,10 @@ extension MainWindowController: NSMenuItemValidation, NSMenuDelegate, NSToolbarI
         if toRO {
             guard confirmClose() else { return }
         }
-        MasterPasswordPanel.present(on: w, mode: .confirm(title: toRO ? L("Change to Read-Only mode") : L("Change to Read/Write mode"))) { [weak self] r in
+        MasterPasswordPanel.present(on: w, mode: .confirm(title: toRO ? L("Change to Read-Only mode") : L("Change to Read/Write mode"), url: session.url)) { [weak self] r in
             guard let self, case .ok(let pass, _) = r else { return }
             guard self.session.verify(passphrase: pass) else { Alerts.error(L("Incorrect master password")); return }
-            do { try self.session.reopen(readOnly: toRO, passphrase: pass) }
+            do { try self.session.reopen(readOnly: toRO, passphrase: pass); if !toRO { self.reopenDrafts() } }
             catch { Alerts.error(error.localizedDescription) }
         }
     }
@@ -678,4 +678,82 @@ extension MainWindowController: NSMenuItemValidation, NSMenuDelegate, NSToolbarI
     @objc func manageFilters(_ sender: Any?) { if let w = window { FiltersPanel.present(on: w, owner: self) } }
     @objc func toggleFilter(_ sender: Any?) { ActiveFilter.shared.toggle(); reload() }
     @objc func validateDatabase(_ sender: Any?) { ValidateSupport.run(owner: self) }
+}
+
+extension MainWindowController {
+    /// After unlocking (or switching to read/write): reopens the entry editors that were open
+    /// when the database locked, one at a time, with their unsaved edits.
+    func reopenDrafts(tries: Int = 20) {
+        guard let w = window, !session.isLocked else { return }
+        // The unlock dialog (or the previous editor) may still be ending its sheet.
+        if w.attachedSheet != nil {
+            if tries > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.reopenDrafts(tries: tries - 1) } }
+            return
+        }
+        if session.restoredDraftCount == 0 {
+            if session.hasUnrecoveredDrafts { askToRecoverDrafts() }
+            return
+        }
+        // Read-only (someone else has it open): keep them until you switch to read/write.
+        if session.isReadOnly {
+            Alerts.info(L("Your unsaved entry edits are kept"),
+                        info: L("They reopen when you use Change to Read/Write mode. Locking or quitting keeps them too, encrypted."))
+            return
+        }
+        // Peek, not take: if it locks during a warning below, the draft is still the session's
+        // and is kept encrypted with the rest.
+        guard let d = session.peekRestoredDraft else { return }
+        let generation = session.lockGeneration
+        var isNew = d.isNew
+        let name = d.entry.title.isEmpty ? L("New entry") : "“\(d.entry.title)”"
+        if !d.isNew {
+            if let now = session.db.entry(d.entry.uuid) {
+                if now.modified != d.baseline.modified {
+                    Alerts.info(String(format: L("%@ was changed in another app while AgentBroker was locked."), name),
+                                info: L("Your unsaved changes are shown again. OK saves them over the other app's changes; Cancel keeps the other app's version."))
+                }
+            } else {
+                Alerts.info(String(format: L("%@ was deleted in another app while AgentBroker was locked."), name),
+                            info: L("Your unsaved changes are shown again. OK adds the entry back; Cancel leaves it deleted."))
+                isNew = true
+            }
+        }
+        guard !session.isLocked, session.lockGeneration == generation, w.attachedSheet == nil,
+              session.nextRestoredDraft() != nil else { return }
+        // The editor takes it over from here (its lock hook keeps it again if it locks).
+        EntryEditorPanel.present(on: w, session: session, entry: d.entry, isNew: isNew, restoring: d) { [weak self] saved in
+            guard let self else { return }
+            if let saved {
+                self.session.perform(isNew ? L("Add Entry") : L("Edit Entry"), touched: [saved.uuid]) { $0.update(saved) }
+                self.reveal(saved.uuid)
+            }
+            DispatchQueue.main.async { self.reopenDrafts() }
+        }
+    }
+
+    /// Kept edits encrypted with a master password that has since changed (in another app,
+    /// while the lock was released): ask for the previous one, or discard them.
+    private func askToRecoverDrafts() {
+        guard let w = window else { return }
+        // If it locks while this is up, do nothing: the encrypted edits stay as they are.
+        let generation = session.lockGeneration
+        let stillOpen = { [weak self] in self.map { !$0.session.isLocked && $0.session.lockGeneration == generation } ?? false }
+        let a = NSAlert()
+        a.messageText = L("Your unsaved entry edits need the previous master password")
+        a.informativeText = L("The master password was changed in another app while this database was locked. Your edits were kept encrypted with the previous one.")
+        a.addButton(withTitle: L("Enter Previous Password…")); a.addButton(withTitle: L("Later")); a.addButton(withTitle: L("Discard Edits"))
+        a.buttons[2].hasDestructiveAction = true
+        let choice = a.runModal()
+        guard stillOpen() else { return }
+        switch choice {
+        case .alertFirstButtonReturn:
+            MasterPasswordPanel.present(on: w, mode: .confirm(title: L("Previous master password"))) { [weak self] r in
+                guard let self, case .ok(let pass, _) = r, stillOpen() else { return }
+                if self.session.recoverDrafts(passphrase: pass) { self.reopenDrafts() }
+                else { Alerts.error(L("Incorrect master password")) }
+            }
+        case .alertThirdButtonReturn: session.discardDrafts()
+        default: break
+        }
+    }
 }

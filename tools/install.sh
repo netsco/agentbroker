@@ -48,8 +48,8 @@ pluginkit -a "$DEST/Contents/PlugIns/AgentBrokerAutoFill.appex"
 # Release, the archive, the export), and a second AutoFill extension can be picked instead.
 $LSREG -dump 2>/dev/null | sed -nE 's/^path: +(.*AgentBroker[^/]*\.app) \(0x[0-9a-f]+\)$/\1/p' | sort -u | while read -r p; do
   [[ "$p" == "$DEST" ]] && continue
-  [[ -d "$p/Contents/PlugIns/AgentBrokerAutoFill.appex" ]] && pluginkit -r "$p/Contents/PlugIns/AgentBrokerAutoFill.appex" 2>/dev/null
-  $LSREG -u "$p" 2>/dev/null
+  [[ -d "$p/Contents/PlugIns/AgentBrokerAutoFill.appex" ]] && pluginkit -r "$p/Contents/PlugIns/AgentBrokerAutoFill.appex" 2>/dev/null || true
+  $LSREG -u "$p" 2>/dev/null || true
 done
 (( AUTOFILL_WAS_ON > 0 )) && pluginkit -e use -i $AUTOFILL_ID
 open "$DEST"
