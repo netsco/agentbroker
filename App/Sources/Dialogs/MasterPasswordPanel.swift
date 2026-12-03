@@ -11,7 +11,8 @@ enum MasterPasswordPanel {
         case unlock(name: String, url: URL?)
         case create(url: URL)
         case change
-        case confirm(title: String)
+        /// `url`: the open database being confirmed, so its saved password (Touch ID) can be used.
+        case confirm(title: String, url: URL? = nil)
     }
     /// With a YubiKey, the strings in `.ok` and `.changed` are the passkeys
     /// derived from the key's response (upstream: the response replaces the
@@ -114,6 +115,14 @@ struct MasterPasswordView: View {
         switch mode {
         case .open(let url, _): url
         case .unlock(_, let url): url
+        case .confirm(_, let url): url
+        default: nil
+        }
+    }
+    /// Where "Remember in Keychain" applies: opening or unlocking (a confirmation only reads it).
+    var rememberURL: URL? {
+        switch mode {
+        case .open, .unlock: keychainURL
         default: nil
         }
     }
@@ -124,7 +133,7 @@ struct MasterPasswordView: View {
         warning = ""
         let ro = readOnly
         // Unticked "Remember" before using the saved password: forget it once this open succeeds.
-        SavedUnlock.request(remember ? nil : .forget, for: url)
+        if let r = rememberURL { SavedUnlock.request(remember ? nil : .forget, for: r) }
         attempt?.cancel()
         attempt = SavedUnlock.load(for: url) { p in
             attempt = nil
@@ -138,7 +147,7 @@ struct MasterPasswordView: View {
         case .open, .unlock: L("Enter Master Password")
         case .create: L("Master Password Setup")
         case .change: L("Change Master Password")
-        case .confirm(let t): t
+        case .confirm(let t, _): t
         }
     }
 
@@ -182,11 +191,11 @@ struct MasterPasswordView: View {
                 }
             }
 
-            let showOptions: Bool = { if case .open = mode { return true }; return keychainURL != nil }()
+            let showOptions: Bool = { if case .open = mode { return true }; return rememberURL != nil }()
             if showOptions {
                 VStack(alignment: .leading, spacing: 8) {
                     if case .open = mode { Toggle(L("Open as read-only"), isOn: $readOnly) }
-                    if keychainURL != nil {
+                    if rememberURL != nil {
                         Toggle(isOn: $remember) {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(L("Remember in Keychain"))
@@ -279,7 +288,7 @@ struct MasterPasswordView: View {
 
     /// A typed password: remember it (or forget the saved one) once the database opens.
     func noteKeychainChoice() {
-        guard let url = keychainURL else { return }
+        guard let url = rememberURL else { return }
         SavedUnlock.request(remember ? .remember : (saved ? .forget : nil), for: url)
     }
 
@@ -304,7 +313,7 @@ struct MasterPasswordView: View {
         }
         let ro = readOnly
         // A YubiKey database isn't remembered: a saved passkey would open it without the key.
-        if let url = keychainURL { SavedUnlock.request(saved ? .forget : nil, for: url) }
+        if let url = rememberURL { SavedUnlock.request(saved ? .forget : nil, for: url) }
         yubi.run(password: pass) { passkey in done(.ok(passkey, readOnly: ro)) }
     }
 

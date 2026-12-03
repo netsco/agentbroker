@@ -46,9 +46,12 @@ final class EntryEditorModel: ObservableObject {
     @Published var namedPolicy: String
     @Published var policyForm: PolicyForm
 
-    init(session: DatabaseSession, entry: Entry, isNew: Bool, readOnly: Bool) {
+    /// `restoring`: edits kept through a lock. The fields show its edited entry and typed
+    /// passwords, compared against its baseline as when editing started.
+    init(session: DatabaseSession, entry: Entry, isNew: Bool, readOnly: Bool, restoring: DatabaseSession.EditorDraft? = nil) {
+        let entry = restoring?.entry ?? entry
         self.session = session
-        original = entry
+        original = restoring?.baseline ?? entry
         self.isNew = isNew
         self.readOnly = readOnly
         db = session.db
@@ -58,9 +61,11 @@ final class EntryEditorModel: ObservableObject {
         defaultPolicy = prefs.defaultPolicy
         databaseSymbols = prefs.string("DefaultSymbols")
         var ed = EntryEdits(entry: entry, in: session.db)
-        aliasBase = session.db.base(of: entry).flatMap { b in if case .alias = entry.kind { b } else { nil } }
-        let shown = aliasBase.map(AliasSyntax.reference(to:)) ?? entry.password
-        password = shown; confirm = shown; originalPasswordText = shown
+        let baseline = original
+        aliasBase = session.db.base(of: baseline).flatMap { b in if case .alias = baseline.kind { b } else { nil } }
+        let shown = aliasBase.map(AliasSyntax.reference(to:)) ?? baseline.password
+        originalPasswordText = shown
+        password = restoring?.password ?? shown; confirm = restoring?.confirm ?? shown
         showPassword = prefs.bool("ShowPWDefault")
 
         let h = ed.history
@@ -85,6 +90,9 @@ final class EntryEditorModel: ObservableObject {
             policyForm = PolicyForm(p, databaseSymbols: prefs.string("DefaultSymbols"))
         }
         ed.clearHistory = false
+        // Restored: the stored password is the baseline's, so typing the original back (which
+        // OK treats as untouched) saves the original, not the abandoned draft value.
+        if restoring != nil { ed.password = EntryEdits(entry: baseline, in: session.db).password }
         edits = ed
     }
 
@@ -155,6 +163,31 @@ final class EntryEditorModel: ObservableObject {
 
     private static func emptyIfWhitespace(_ s: String) -> String {
         s.allSatisfy(\.isWhitespace) ? "" : s
+    }
+
+    /// The edits as they stand, unvalidated: kept through a lock and reopened in the editor
+    /// after unlocking (where OK validates them as usual).
+    func draftEntry(now: Date = Date()) -> Entry {
+        // The stored password stays as it was: the typed boxes are kept separately, and the
+        // change (with its password-history entry) is made only when OK saves it.
+        var ed = edits
+        if keepHistory != ed.history.enabled || (keepHistory && maxHistory != ed.history.maxEntries) {
+            ed.history.enabled = keepHistory; ed.history.maxEntries = maxHistory
+        }
+        if case .alias = ed.password {} else {
+            if !useSpecificPolicy { ed.policy = namedPolicy.isEmpty ? .databaseDefault : .named(namedPolicy) }
+            else if policyForm.validate() == nil { ed.policy = .specific(policyForm.policy) }
+        }
+        if !isAlias && expiryTouched {
+            switch expiryHow {
+            case .never: ed.expires = nil; ed.expiryIntervalDays = 0
+            case .onDate: ed.expires = ExpiryCalc.endOfDay(expiryDate); ed.expiryIntervalDays = 0
+            case .inDays:
+                ed.expires = ExpiryCalc.inDays(expiryDays, now: now)
+                ed.expiryIntervalDays = recurring ? expiryDays : 0
+            }
+        }
+        return ed.apply(to: original, now: now)
     }
 
     /// Validates as upstream's OnApply handlers do and returns the edited entry,

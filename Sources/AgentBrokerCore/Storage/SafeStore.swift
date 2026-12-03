@@ -134,6 +134,20 @@ public final class DatabaseDocument: @unchecked Sendable {
         return (doc, db)
     }
 
+    /// A database shown locked without having been opened yet (at startup, when it wasn't
+    /// unlocked): nothing is decrypted and no lock is taken until `unlock`, which opens it
+    /// read/write if `readOnly` is false and the file is V3, as `open` would.
+    public static func openedLocked(url: URL, readOnly: Bool, backupPolicy: BackupPolicy = BackupPolicy()) -> DatabaseDocument {
+        let url = canonical(url)
+        let v4 = (try? Data(contentsOf: url)).flatMap(DatabaseCodec.detect) == .v4
+        let doc = DatabaseDocument(url: url, passphrase: "", readOnly: true)
+        doc.backupPolicy = backupPolicy
+        doc.passphraseForgotten = true
+        doc.lockReleased = !(readOnly || v4)
+        register(url); doc.registered = true
+        return doc
+    }
+
     /// Creates a new database file. Fails if `url` already exists unless `overwrite`.
     public static func create(url: URL, passphrase: String, database: PasswordDatabase, overwrite: Bool = false, backupPolicy: BackupPolicy = BackupPolicy()) throws -> DatabaseDocument {
         let url = canonical(url)
@@ -220,6 +234,59 @@ public final class DatabaseDocument: @unchecked Sendable {
     public func rememberPassphrase(_ p: String) throws {
         _ = try reload(passphrase: p)
         passphrase = p; passphraseForgotten = false
+    }
+
+    // MARK: Lock released while the session is locked
+
+    /// True while a read/write database is locked with its .plk released (see `releaseLock`).
+    /// The document is read-only meanwhile; `unlock` tries to take the lock back.
+    public private(set) var lockReleased = false
+
+    /// Locking a read/write database: gives up the .plk so another app or Mac can open it
+    /// read/write meanwhile. The document is read-only until `unlock` retakes the lock.
+    public func releaseLock() {
+        queue.sync {
+            guard !readOnly, let lock else { return }
+            lock.release(); self.lock = nil
+            readOnly = true; lockReleased = true
+        }
+    }
+
+    /// Unlocking: checks the passphrase against the file on disk, retakes the .plk if it was
+    /// released and loads the file as it is now (it may have changed meanwhile). If someone
+    /// else holds the lock now (or it can't be made), the document stays read-only and
+    /// `readOnlyBecause` says why.
+    public func unlock(passphrase p: String) throws -> (db: PasswordDatabase, readOnlyBecause: PWSError?) {
+        try queue.sync {
+            func read() throws -> Data {
+                do { return try Data(contentsOf: url) } catch { throw PWSError.io("Couldn't read \(url.lastPathComponent): \(error.localizedDescription)") }
+            }
+            var data = try read()
+            var (db, kbs) = try DatabaseCodec.decode(data, passphrase: p)
+            var because: PWSError?
+            if lockReleased {
+                let newLock: LockFile?
+                do { newLock = try LockFile.acquire(for: url, force: false) }
+                catch { because = error as? PWSError ?? .io(error.localizedDescription); newLock = nil }
+                if let newLock {
+                    do {
+                        // Load what we now hold the lock on, in case it changed since the read above.
+                        let now = try read()
+                        if now != data { (db, kbs) = try DatabaseCodec.decode(now, passphrase: p); data = now }
+                    } catch {
+                        newLock.release()   // the unlock fails; stay as we were
+                        throw error
+                    }
+                    lock = newLock; readOnly = false
+                }
+                lockReleased = false
+            }
+            let modified = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? Date()
+            signature = FileSignature(data: data, modified: modified)
+            keyBlocks = kbs.count > 1 ? kbs : PWSV4KeyBlocks()
+            passphrase = p; passphraseForgotten = false
+            return (db, because)
+        }
     }
 
     public func changePassphrase(_ p: String) {
@@ -540,6 +607,10 @@ public final class DatabaseDocument: @unchecked Sendable {
         let data = try Data(contentsOf: backup)
         let (db, kbs) = try DatabaseCodec.decode(data, passphrase: p)
         try queue.sync {
+            // Only over a file we hold open read/write (not while locked with the lock released).
+            guard !readOnly else { throw PWSError.io("The database is open read-only.") }
+            guard !passphraseForgotten else { throw PWSError.io("The database is locked.") }
+            if let lock, !lock.isOwned { throw PWSError.locked(by: LockFile.readHolder(lock.url) ?? "another process") }
             let dir = url.deletingLastPathComponent()
             let tmp = dir.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString.prefix(8)).tmp")
             try Self.writeDurably(data, to: tmp, mode: 0o600)

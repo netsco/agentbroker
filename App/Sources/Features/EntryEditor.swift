@@ -5,12 +5,22 @@ import AgentBrokerCore
 /// Add / Edit / View Entry (upstream CAddEdit_PropertySheet). Completion gets
 /// the edited entry, or nil on Cancel / Close.
 @MainActor enum EntryEditorPanel {
-    static func present(on w: NSWindow, session: DatabaseSession, entry: Entry, isNew: Bool, readOnly: Bool = false, completion: @escaping (Entry?) -> Void) {
-        let model = EntryEditorModel(session: session, entry: entry, isNew: isNew, readOnly: readOnly || session.isReadOnly)
+    /// `restoring`: the draft being reopened after an unlock (`entry` is its edited entry).
+    static func present(on w: NSWindow, session: DatabaseSession, entry: Entry, isNew: Bool, readOnly: Bool = false,
+                        restoring: DatabaseSession.EditorDraft? = nil, completion: @escaping (Entry?) -> Void) {
+        let model = EntryEditorModel(session: session, entry: entry, isNew: isNew, readOnly: readOnly || session.isReadOnly, restoring: restoring)
         let sheet = EditorSheet.present(on: w, title: model.headerTitle) { sheet in
             EntryEditorView(m: model, window: sheet.window) { result in
                 sheet.close()
                 completion(result)
+            }
+        }
+        // Locking while editing: keep the unsaved edits (encrypted) and reopen them after unlocking.
+        sheet.onWillLock(session) {
+            guard !model.readOnly else { return }
+            let draft = model.draftEntry()
+            if restoring != nil || draft != model.original || model.password != model.originalPasswordText || model.confirm != model.password {
+                session.keepDraft(.init(entry: draft, baseline: model.original, isNew: isNew, password: model.password, confirm: model.confirm))
             }
         }
         sheet.closeOnLock(session) { sheet.close(); completion(nil) }

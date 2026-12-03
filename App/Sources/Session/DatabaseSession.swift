@@ -21,10 +21,82 @@ final class DatabaseSession: ObservableObject {
     private(set) var document: DatabaseDocument?
     let undoManager = UndoManager()
     var url: URL? { document?.url }
-    var isReadOnly: Bool { document?.readOnly ?? false }
+    /// The mode the database is open in. While locked, a read/write database has released its
+    /// .plk and is read-only underneath, but still counts as read/write (it retakes the lock on unlock).
+    var isReadOnly: Bool { document.map { $0.readOnly && !$0.lockReleased } ?? false }
 
     /// Fired after every change; the window uses it to refresh views.
     let changed = PassthroughSubject<Void, Never>()
+    /// Fired as locking starts, while the data is still there: an open entry editor hands
+    /// its unsaved draft to `keepDraft`.
+    let willLock = PassthroughSubject<Void, Never>()
+
+    /// An entry editor's unsaved edits, kept through a lock and reopened after unlocking.
+    struct EditorDraft {
+        /// The entry with the edits applied (what the editor's fields show).
+        var entry: Entry
+        /// The entry as it was when editing started: the editor compares against it, and its
+        /// modification time shows whether another app changed the entry meanwhile.
+        var baseline: Entry
+        var isNew: Bool
+        /// The password boxes exactly as typed (an alias reference is parsed on OK).
+        var password: String
+        var confirm: String
+    }
+    private var draftsBeingLocked: [EditorDraft] = []
+    /// Drafts kept while locked, encrypted with the master password at the time (like
+    /// `sealedUnsaved`). One batch per lock; a batch that the current password can't open
+    /// (it was changed elsewhere meanwhile) stays until recovered with the old one or discarded.
+    private struct SealedDrafts {
+        var data: Data
+        var drafts: [(entry: UUID, baseline: UUID, raw: UUID, isNew: Bool)]
+    }
+    private var sealedDrafts: [SealedDrafts] = []
+    /// Drafts unsealed by an unlock, waiting to be reopened one at a time (only while read/write).
+    private var restoredDrafts: [EditorDraft] = []
+
+    func keepDraft(_ d: EditorDraft) { draftsBeingLocked.append(d) }
+    func nextRestoredDraft() -> EditorDraft? { restoredDrafts.isEmpty ? nil : restoredDrafts.removeFirst() }
+    /// The next draft to reopen, left in the queue (so a lock meanwhile still keeps it).
+    var peekRestoredDraft: EditorDraft? { restoredDrafts.first }
+    var restoredDraftCount: Int { restoredDrafts.count }
+    /// Kept edits still encrypted with an earlier master password.
+    var hasUnrecoveredDrafts: Bool { !isLocked && !sealedDrafts.isEmpty }
+    /// Any kept editor edits not yet reopened (locked, waiting, or under an old password).
+    var hasPendingDrafts: Bool { !sealedDrafts.isEmpty || !restoredDrafts.isEmpty || !draftsBeingLocked.isEmpty }
+    func discardDrafts() { sealedDrafts = []; restoredDrafts = [] }
+
+    /// Unseals every kept batch that `passphrase` opens; the rest stay. True if any opened.
+    @discardableResult
+    func recoverDrafts(passphrase: String) -> Bool {
+        guard let document else { return false }
+        var opened = false
+        sealedDrafts.removeAll { s in
+            guard let holder = try? document.unseal(s.data, passphrase: passphrase) else { return false }
+            for d in s.drafts {
+                guard let e = holder.entry(d.entry), var b = holder.entry(d.baseline), let raw = holder.entry(d.raw) else { continue }
+                b.uuid = e.uuid
+                restoredDrafts.append(EditorDraft(entry: e, baseline: b, isNew: d.isNew, password: raw.password, confirm: raw.notes))
+            }
+            opened = true
+            return true
+        }
+        return opened
+    }
+
+    /// Encrypts `drafts` with the current master password (before it's forgotten at lock).
+    /// The baseline and the raw password boxes ride along as extra entries with their own ids.
+    private func seal(_ drafts: [EditorDraft], with document: DatabaseDocument) {
+        var holder = PasswordDatabase()
+        var index: [(entry: UUID, baseline: UUID, raw: UUID, isNew: Bool)] = []
+        for d in drafts {
+            var b = d.baseline; b.uuid = UUID()
+            var raw = Entry(title: "raw"); raw.password = d.password; raw.notes = d.confirm
+            holder.update(d.entry); holder.update(b); holder.update(raw)
+            index.append((d.entry.uuid, b.uuid, raw.uuid, d.isNew))
+        }
+        if let data = try? document.seal(holder) { sealedDrafts.append(SealedDrafts(data: data, drafts: index)) }
+    }
 
     init(document: DatabaseDocument?, db: PasswordDatabase) {
         self.document = document
@@ -32,6 +104,18 @@ final class DatabaseSession: ObservableObject {
         document?.backupPolicy = AppPrefs.shared.backupPolicy
         undoManager.levelsOfUndo = 100
     }
+
+    /// Shown locked at startup without being opened yet (see `DatabaseDocument.openedLocked`).
+    init(lockedAt url: URL, readOnly: Bool) {
+        document = DatabaseDocument.openedLocked(url: url, readOnly: readOnly, backupPolicy: AppPrefs.shared.backupPolicy)
+        db = PasswordDatabase(file: PWSV3File(header: [], records: []))
+        isLocked = true
+        openedLocked = true
+        nameWhileLocked = DatabaseNames.name(for: url)
+        undoManager.levelsOfUndo = 100
+    }
+    /// Not unlocked since it was shown at startup (the on-open checks run at the first unlock).
+    var openedLocked = false
 
     private var nameWhileLocked: String?
     /// Windows "Set Database ID": a temporary 1–99 label shown on the menu bar icon; never stored.
@@ -185,13 +269,19 @@ final class DatabaseSession: ObservableObject {
     private var sealedUnsaved: Data?
     /// Locked with changes that couldn't be saved (kept encrypted until unlock).
     var hasLockedUnsavedChanges: Bool { isLocked && sealedUnsaved != nil }
+    /// Locked with an entry editor's unsaved edits kept (reopened on unlock).
+    var hasLockedDrafts: Bool { isLocked && !sealedDrafts.isEmpty }
 
-    /// Locks: saves pending changes, then drops the decrypted data from memory.
+    /// Locks: saves pending changes, then drops the decrypted data from memory and releases
+    /// the .plk so another app or Mac can open the database read/write meanwhile.
     /// Locking always happens (it's a security action): if the save fails, the
-    /// unsaved changes are encrypted in memory instead of being lost or left visible.
+    /// unsaved changes are encrypted in memory instead of being lost or left visible,
+    /// and the lock is kept so they can still be saved after unlocking.
     @discardableResult
     func lock() -> Bool {
         guard !isLocked, let document else { return false }
+        willLock.send()
+        var saved = true
         if isDirty && !isReadOnly {
             do {
                 try document.save(db)
@@ -201,8 +291,13 @@ final class DatabaseSession: ObservableObject {
             } catch {
                 sealedUnsaved = try? document.seal(db)
                 lastError = error.localizedDescription
+                saved = false
             }
         }
+        if saved { document.releaseLock() }
+        let drafts = draftsBeingLocked + restoredDrafts
+        draftsBeingLocked = []; restoredDrafts = []
+        if !drafts.isEmpty { seal(drafts, with: document) }
         Clipboard.shared.clearIfOurs()
         AgentGrants.shared.revokeAll()
         MintedTokens.shared.revokeAll(for: self)
@@ -223,20 +318,30 @@ final class DatabaseSession: ObservableObject {
 
     func unlock(passphrase: String) throws {
         guard isLocked, let document else { return }
-        do { try document.rememberPassphrase(passphrase) }   // checks it against the file on disk
-        catch PWSError.wrongPassphrase { throw PWSError.wrongPassphrase }
-        if let sealed = sealedUnsaved {
+        var readOnlyBecause: PWSError?
+        if let sealed = sealedUnsaved {     // the lock was kept (see `lock`)
+            do { try document.rememberPassphrase(passphrase) }   // checks it against the file on disk
+            catch PWSError.wrongPassphrase { throw PWSError.wrongPassphrase }
             db = try document.unseal(sealed, passphrase: passphrase)
             sealedUnsaved = nil
             isDirty = true            // still unsaved; the user can retry Save
         } else {
-            db = try document.reload(passphrase: passphrase)   // V3 or V4
+            // Checks the passphrase against the file on disk, retakes the lock and loads the
+            // file as it is now: another app may have changed it while the lock was released.
+            (db, readOnlyBecause) = try document.unlock(passphrase: passphrase)   // V3 or V4
             isDirty = false
             changedSinceSave = []
         }
+        recoverDrafts(passphrase: passphrase)
         isLocked = false
         lastUserAuth = Date()
         changed.send()
+        if let why = readOnlyBecause {
+            let info = if case .locked(let by) = why { String(format: L("%@ opened it read/write while it was locked."), by) } else { why.localizedDescription }
+            DispatchQueue.main.async {
+                Alerts.info(L("The database is now read-only"), info: info + "\n\n" + L("Use Change to Read/Write mode once it's free."))
+            }
+        }
         if let e = lastError, isDirty {
             Alerts.error(L("Your changes couldn't be saved before locking"),
                          info: e + "\n\n" + L("They have been kept and are shown again now, but are not saved yet. Use File › Save or Save As."))
@@ -245,6 +350,7 @@ final class DatabaseSession: ObservableObject {
     }
 
     func close() {
+        discardDrafts()
         MintedTokens.shared.revokeAll(for: self)
         document?.close()
         document = nil

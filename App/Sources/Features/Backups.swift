@@ -58,6 +58,8 @@ enum BackupsPanel {
 
     private static func restore(_ backup: URL, passphrase: String, owner: MainWindowController) {
         let session = owner.session
+        // It may have locked while a dialog was up (the lock is released then).
+        guard !session.isLocked, !session.isReadOnly else { NSSound.beep(); return }
         guard let doc = session.document else { return }
         do {
             _ = try doc.restore(backup, passphrase: passphrase)

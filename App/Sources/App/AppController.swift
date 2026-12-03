@@ -96,7 +96,8 @@ final class AppController: NSObject {
         // Hidden in the menu bar: nothing until a database is opened from its menu.
         if AppPrefs.shared.bool("StartHidden") && AppPrefs.shared.bool("UseSystemTray") { return }
         if AppPrefs.shared.bool("ReopenAllDatabases"), !Self.lastSession.isEmpty {
-            unlockAll(Self.lastSession)
+            // Any you don't unlock now still come back, locked, ready to unlock later.
+            ensureOpen(Self.lastSession, lockedIfNotUnlocked: true)
             return
         }
         showStartWindowOrFront()
@@ -165,7 +166,8 @@ final class AppController: NSObject {
         DispatchQueue.main.async { self.presentOpen(url: url, readOnly: readOnly) }
     }
 
-    private func presentOpen(url: URL, readOnly: Bool?, requester: String? = nil, then: (@MainActor () -> Void)? = nil) {
+    private func presentOpen(url: URL, readOnly: Bool?, requester: String? = nil, lockedIfCancelled: Bool = false,
+                             then: (@MainActor () -> Void)? = nil) {
         let key = url.standardizedFileURL.path
         // It may have been opened meanwhile.
         if let existing = windows.first(where: { $0.session.url?.standardizedFileURL.path == key }) {
@@ -183,13 +185,15 @@ final class AppController: NSObject {
                 if let then {
                     retry = {
                         retried = true
-                        self.presentOpen(url: url, readOnly: readOnly, requester: requester, then: then)
+                        self.presentOpen(url: url, readOnly: readOnly, requester: requester, lockedIfCancelled: lockedIfCancelled, then: then)
                     }
                 }
                 self.finishOpen(url: url, passphrase: pass, readOnly: readOnly, retry: retry)
                 if retried { return }
             case .newDatabase: self.newDocument(nil)
             case .openOther: self.openDocument(nil)
+            case .cancel where lockedIfCancelled:
+                self.addWindow(for: DatabaseSession(lockedAt: url, readOnly: ro))
             default: if self.windows.isEmpty && then == nil { StartPanel.show() }
             }
             then?()
@@ -206,8 +210,9 @@ final class AppController: NSObject {
     /// remembered password all with one Touch ID / Mac password prompt, then an unlock dialog
     /// for each of the rest in turn. `completion` runs once all have been tried.
     /// `requester`: who asked (shown in the unlock dialog and the Touch ID prompt).
+    /// `lockedIfNotUnlocked`: a database whose unlock dialog is cancelled opens locked (startup).
     func ensureOpen(_ list: [(url: URL, readOnly: Bool)], quietly: Bool = false, requester: String? = nil,
-                    completion: @escaping @MainActor () -> Void = {}) {
+                    lockedIfNotUnlocked: Bool = false, completion: @escaping @MainActor () -> Void = {}) {
         let openPaths = Set(windows.compactMap { $0.session.url?.standardizedFileURL.path })
         // Each database is opened by one operation at a time: reserve it now, before any
         // (asynchronous) authentication, so a parallel request can't open it twice.
@@ -234,7 +239,9 @@ final class AppController: NSObject {
         // dialog, one after another. A wrong password retries within this same operation.
         func dialogs(_ rest: ArraySlice<(url: URL, readOnly: Bool)>) {
             guard let d = rest.first else { completion(); return }
-            presentOpen(url: d.url, readOnly: d.readOnly, requester: requester) { release(d); dialogs(rest.dropFirst()) }
+            presentOpen(url: d.url, readOnly: d.readOnly, requester: requester, lockedIfCancelled: lockedIfNotUnlocked) {
+                release(d); dialogs(rest.dropFirst())
+            }
         }
         let saved = todo.filter { SavedUnlock.isSaved($0.url) }
         guard !saved.isEmpty else { dialogs(todo[...]); return }

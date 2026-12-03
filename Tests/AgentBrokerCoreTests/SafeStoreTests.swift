@@ -502,4 +502,112 @@ private func expectPWSError(_ expected: PWSError, sourceLocation: SourceLocation
         #expect(st.st_mode & 0o777 == 0o640)
         doc.close()
     }
+
+    // MARK: Lock released while the session is locked
+
+    @Test func releasingTheLockFreesThePlkAndRefusesSaves() throws {
+        let s = try Sandbox()
+        let doc = try DatabaseDocument.create(url: s.db, passphrase: pass, database: makeDB(["a"]), backupPolicy: s.policy())
+        doc.releaseLock()
+        #expect(!FileManager.default.fileExists(atPath: s.lock.path))
+        #expect(doc.readOnly && doc.lockReleased)
+        #expect(throws: PWSError.self) { try doc.save(makeDB(["b"])) }
+        // Another app can now open it read/write.
+        let (other, _) = try DatabaseDocument.open(url: s.db, passphrase: pass)
+        other.close()
+    }
+
+    @Test func unlockRetakesTheLockAndLoadsChangesMadeMeanwhile() throws {
+        let s = try Sandbox()
+        let doc = try DatabaseDocument.create(url: s.db, passphrase: pass, database: makeDB(["a"]), backupPolicy: s.policy())
+        doc.forgetPassphrase(); doc.releaseLock()
+        // Another app edits it while we're locked.
+        let (other, _) = try DatabaseDocument.open(url: s.db, passphrase: pass)
+        other.backupPolicy = s.policy()
+        try other.save(makeDB(["a", "b"]))
+        other.close()
+
+        expectPWSError(.wrongPassphrase) { _ = try doc.unlock(passphrase: "nope") }
+        #expect(doc.lockReleased && !FileManager.default.fileExists(atPath: s.lock.path))
+
+        let (db, because) = try doc.unlock(passphrase: pass)
+        #expect(because == nil)
+        #expect(db.entries.map(\.title).sorted() == ["a", "b"])
+        #expect(!doc.readOnly && !doc.lockReleased)
+        #expect(try Data(contentsOf: s.lock) == myLockPayload)
+        // Saving works: the signature matches what's on disk now.
+        try doc.save(makeDB(["a", "b", "c"]))
+        doc.close()
+    }
+
+    @Test func unlockStaysReadOnlyWhenSomeoneElseTookTheLock() throws {
+        let s = try Sandbox()
+        let doc = try DatabaseDocument.create(url: s.db, passphrase: pass, database: makeDB(["a"]), backupPolicy: s.policy())
+        doc.forgetPassphrase(); doc.releaseLock()
+        try utf32le("someone@winbox:42").write(to: s.lock)
+        let (db, because) = try doc.unlock(passphrase: pass)
+        #expect(because == .locked(by: "someone@winbox:42"))
+        #expect(db.entries.map(\.title) == ["a"])
+        #expect(doc.readOnly && !doc.lockReleased)
+        #expect(throws: PWSError.self) { try doc.save(makeDB(["b"])) }
+        doc.close()
+        #expect(try Data(contentsOf: s.lock) == utf32le("someone@winbox:42"), "never removes someone else's lock")
+    }
+
+    @Test func readOnlyDocumentsKeepNoLockToRelease() throws {
+        let s = try Sandbox()
+        try DatabaseDocument.create(url: s.db, passphrase: pass, database: makeDB(["a"]), backupPolicy: s.policy()).close()
+        let (doc, _) = try DatabaseDocument.open(url: s.db, passphrase: pass, readOnly: true)
+        doc.releaseLock()
+        #expect(doc.readOnly && !doc.lockReleased)
+        let (_, because) = try doc.unlock(passphrase: pass)
+        #expect(because == nil && doc.readOnly)
+        #expect(!FileManager.default.fileExists(atPath: s.lock.path))
+    }
+
+    @Test func openedLockedTakesNoLockUntilUnlocked() throws {
+        let s = try Sandbox()
+        try DatabaseDocument.create(url: s.db, passphrase: pass, database: makeDB(["a"]), backupPolicy: s.policy()).close()
+        let doc = DatabaseDocument.openedLocked(url: s.db, readOnly: false, backupPolicy: s.policy())
+        #expect(!FileManager.default.fileExists(atPath: s.lock.path))
+        #expect(doc.passphraseForgotten && doc.readOnly && doc.lockReleased)
+        expectPWSError(.wrongPassphrase) { _ = try doc.unlock(passphrase: "nope") }
+        let (db, because) = try doc.unlock(passphrase: pass)
+        #expect(because == nil && db.entries.map(\.title) == ["a"])
+        #expect(!doc.readOnly && FileManager.default.fileExists(atPath: s.lock.path))
+        try doc.save(makeDB(["a", "b"]))
+        doc.close()
+
+        let ro = DatabaseDocument.openedLocked(url: s.db, readOnly: true, backupPolicy: s.policy())
+        _ = try ro.unlock(passphrase: pass)
+        #expect(ro.readOnly && !FileManager.default.fileExists(atPath: s.lock.path))
+    }
+
+    @Test func sealedDraftsRoundTrip() throws {
+        let s = try Sandbox()
+        let doc = try DatabaseDocument.create(url: s.db, passphrase: pass, database: makeDB(["a"]), backupPolicy: s.policy())
+        var blank = Entry(title: ""); blank.password = "half typed"
+        var alias = Entry(title: "alias"); alias.makeAlias(of: UUID())   // base not in the holder
+        var holder = PasswordDatabase()
+        holder.update(blank); holder.update(alias)
+        let sealed = try doc.seal(holder)
+        doc.forgetPassphrase()
+        let back = try doc.unseal(sealed, passphrase: pass)
+        #expect(back.entry(blank.uuid)?.password == "half typed")
+        #expect(back.entry(blank.uuid)?.title == "")
+        #expect(back.entry(alias.uuid)?.kind == alias.kind)
+        doc.close()
+    }
+
+    @Test func restoreIsRefusedWhileTheLockIsReleased() throws {
+        let s = try Sandbox()
+        let doc = try DatabaseDocument.create(url: s.db, passphrase: pass, database: makeDB(["a"]), backupPolicy: s.policy())
+        let backup = s.root.appendingPathComponent("old.psafe3")
+        try FileManager.default.copyItem(at: s.db, to: backup)
+        doc.forgetPassphrase(); doc.releaseLock()
+        let before = try s.bytes()
+        #expect(throws: PWSError.self) { _ = try doc.restore(backup, passphrase: pass) }
+        #expect(try s.bytes() == before)
+        doc.close()
+    }
 }
