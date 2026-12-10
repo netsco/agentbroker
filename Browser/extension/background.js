@@ -62,6 +62,14 @@ async function handle(msg, tabId, frameId, origin) {
       if (r.status === "ok" && r.values) { await deliver(tabId, frameId, origin, r.values); return { status: "ok" }; }
       return r;
     }
+    case "setupTotp": {
+      // A two-factor setup key from the page, saved to the chosen login once the user confirms
+      // in AgentBroker; the reply's first code goes back to finish the set-up.
+      const r = await ask({ op: "setupTotp", origin, entryID: String(msg.entryID || ""), database: msg.database || null,
+                            setupKey: String(msg.setupKey || "").slice(0, 2048) });
+      if (r.status === "ok" && r.values) { await deliver(tabId, frameId, origin, r.values); return { status: "ok" }; }
+      return r;
+    }
     case "create": {
       const r = await ask({ op: "create", origin, username: String(msg.username || "") });
       if (r.status === "ok" && r.values) { await deliver(tabId, frameId, origin, r.values); return { status: "ok" }; }

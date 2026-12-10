@@ -50,6 +50,8 @@ public enum AgentProtocol {
 
     public struct Request: Codable, Sendable {
         public enum Op: String, Codable, Sendable { case hello, list, secrets, revokeTokens, activity, autofillList, autofill, autofillSearch, autofillCreate, autofillCode, gitCredential,
+            /// AutoFill: save a two-factor setup key (otpauth link or key) to the chosen login.
+            autofillSaveTOTP,
             /// Internal: an SSH signature waiting for approval (never accepted from the socket).
             sshSign }
         public var v = AgentProtocol.version
@@ -76,6 +78,8 @@ public enum AgentProtocol {
         public var query: String?
         /// AutoFill create: a username suggested by the form (the user can change it).
         public var username: String?
+        /// autofillSaveTOTP: the setup key or otpauth link, as found on the page or clipboard.
+        public var setupKey: String?
         /// Browser extension: the page's full origin (scheme, host, port) as the browser reported it.
         public var origin: String?
         /// Short-lived tokens to mint from token-source entries, by variable name (approved

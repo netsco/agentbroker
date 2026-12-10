@@ -112,8 +112,14 @@ enum AgentAuthorization {
         // Time out unanswered requests after 2 minutes.
         let timer = Timer.scheduledTimer(withTimeInterval: 120, repeats: false) { _ in MainActor.assumeIsolated { NSApp.abortModal() } }
         RunLoop.main.add(timer, forMode: .modalPanel)
+        // The requester gave up (Cancel in Safari's panel, a closed connection): withdraw the prompt.
+        let watch = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+            MainActor.assumeIsolated { if !peer.isWaiting() { NSApp.abortModal() } }
+        }
+        RunLoop.main.add(watch, forMode: .modalPanel)
         NSApp.runModal(for: host.window!)
         timer.invalidate()
+        watch.invalidate()
         // Keep the panel up (and the app active) until authentication is over: with no window
         // left, the app can lose activation and the password dialog wouldn't get the keyboard.
         defer { host.window!.orderOut(nil) }

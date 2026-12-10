@@ -47,7 +47,9 @@ final class AutoFillManager {
             }
             // One-time codes (macOS 15+): offered in Safari's verification-code fields.
             if #available(macOS 15.0, *), TOTPSupport.parameters(for: e, in: db) != nil {
-                let label = src.username.isEmpty ? e.title : src.username
+                // Safari offers every code for the registrable domain (all of netsco.co.uk's
+                // subdomains), so the label names the site it's for.
+                let label = (src.username.isEmpty ? e.title : src.username) + " · " + host
                 identities.append(ASOneTimeCodeCredentialIdentity(serviceIdentifier: service, label: label, recordIdentifier: e.uuid.uuidString))
             }
         }

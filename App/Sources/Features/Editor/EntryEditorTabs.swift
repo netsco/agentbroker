@@ -331,7 +331,13 @@ struct AEAdditionalTab: View {
                             HStack {
                                 EditorSecretField(label: "", text: $m.edits.twoFactorKey, shown: m.showTOTPKey).disabled(ro)
                                     .help(L("Enter the authentication secret key. This usually taken from the authenticator setup page."))
+                                    .onChange(of: m.edits.twoFactorKey) { _, v in
+                                        // An otpauth:// link pasted in: keep its key, length and step.
+                                        if v.lowercased().hasPrefix("otpauth://"), let setup = try? TOTPSetup.parse(v) { applySetup(setup) }
+                                    }
                                 Button(m.showTOTPKey ? L("Hide") : L("Show")) { m.showTOTPKey.toggle() }
+                                Button(L("Paste QR Code")) { pasteSetupKey() }.disabled(ro)
+                                    .help(L("Paste a copied two-factor QR code image, otpauth:// link or setup key."))
                             }
                         }
                         AERow(label: L("Code length:")) {
@@ -396,6 +402,27 @@ struct AEAdditionalTab: View {
 }
 
 // MARK: - Dates and Times
+
+extension AEAdditionalTab {
+    func applySetup(_ setup: TOTPSetup) {
+        m.edits.twoFactorKey = setup.parameters.base32Secret
+        m.edits.totpDigits = setup.parameters.digits
+        m.edits.totpTimeStep = setup.parameters.timeStep
+    }
+
+    /// From the clipboard: a QR code image (Control-click it in the browser › Copy Image),
+    /// an otpauth:// link or the key written out.
+    func pasteSetupKey() {
+        guard let text = SetupKeyReader.fromPasteboard() else {
+            let raw = NSPasteboard.general.string(forType: .string) ?? ""
+            var why = L("There's no QR code, otpauth:// link or setup key on the clipboard.")
+            if !raw.isEmpty { do { _ = try TOTPSetup.parse(raw) } catch { why = SetupKeyReader.explain(error) } }
+            Alerts.info(L("Authentication Code Error"), info: why)
+            return
+        }
+        if let setup = try? TOTPSetup.parse(text) { applySetup(setup) }
+    }
+}
 
 struct AEDatesTab: View {
     @ObservedObject var m: EntryEditorModel

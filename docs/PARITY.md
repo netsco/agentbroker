@@ -169,6 +169,7 @@ System: [ ] menu bar extra (tray) on/off; recent entries N; MRU N; MRU on File m
 - [x] Credential provider extension for Safari / apps (search, new login, multiple databases)
 - [x] Chrome / Edge / Brave extension via native messaging (same approval and access log)
 - [x] One-time codes (TOTP) in Safari (macOS 15+) and the browser extension
+- [x] Two-factor set-up: save a site's setup key to its login (the browser extension reads the QR code on the page; the entry editor pastes a copied one), confirmed in the app
 - [x] Quick Find: global-hotkey search panel across unlocked databases
 
 ## AI agent access (macOS-only addition) — see docs/AI-AGENTS.md

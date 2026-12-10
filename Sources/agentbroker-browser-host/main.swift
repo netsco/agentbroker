@@ -37,6 +37,8 @@ struct Message: Decodable {
     var database: String?
     var username: String?
     var browser: String?
+    /// setupTotp: the two-factor setup key or otpauth link the extension found on the page.
+    var setupKey: String?
 }
 
 struct Reply: Encodable {
@@ -94,11 +96,13 @@ func handle(_ m: Message) -> Reply {
     case "fill": op = .autofill
     case "create": op = .autofillCreate
     case "code": op = .autofillCode
+    case "setupTotp": op = .autofillSaveTOTP
     default: return Reply(id: m.id, status: "error", message: "unknown request")
     }
     var req = AgentProtocol.Request(op: op, mode: .autofill, client: "Browser extension", hosts: [site],
                                     entryID: m.entryID, database: m.database, query: m.query)
     req.username = m.username
+    req.setupKey = m.setupKey
     req.origin = canonicalOrigin(m.origin)
     let r = AgentClient.send(req, notRunning: "AgentBroker isn't running. Open it and unlock a database.")
     return Reply(id: m.id, status: r.status.rawValue, message: r.message, services: r.services, values: r.values)

@@ -298,7 +298,8 @@
     codeMode = isCodeField(lastField);
     const r = await send({ type: "list" });
     if (r.status !== "ok") { render(message(explain(r, "AgentBroker isn't available."), "err")); return; }
-    renderList((r.services || []).filter((s) => !codeMode || (s.fields || []).includes("totp")));
+    siteLogins = r.services || [];
+    renderList(siteLogins.filter((s) => !codeMode || (s.fields || []).includes("totp")));
   }
 
   function renderList(services, note) {
@@ -317,10 +318,87 @@
       b.addEventListener("click", (e) => { if (e.isTrusted) pick(s); });
       list.append(b);
     }
-    render(...(note ? [note] : []), list, ...(codeMode ? [] : [footer()]));
+    render(...(note ? [note] : []), list, codeMode ? setupFooter() : footer());
     lastServices = services;
   }
   let lastServices = [];
+  let siteLogins = [];   // every login for this site, with or without a one-time code
+
+  // ---------- two-factor set-up: save the key the page shows ----------
+
+  function setupFooter() {
+    const f = el("div", "foot");
+    const n = el("button", "new");
+    n.append(el("span", "plus", "+"), el("span", null, "Save Two-Factor Key from This Page…"));
+    n.addEventListener("click", (e) => { if (e.isTrusted) setUpFromPage(); });
+    f.append(n, el("div", "hint", "On a two-factor set-up page: saves the QR code's key to this site's login."));
+    return f;
+  }
+
+  // A key written out: upper-case Base32 in groups, right after "key", "secret" or "code".
+  const KEY_TEXT = /\b(?:[Ss]ecret|[Kk]ey|[Cc]ode)\b[^A-Za-z0-9\n]{0,4}([A-Z2-7]{4}(?:[ \-]?[A-Z2-7]{2,8}){3,})\b/g;
+
+  /** The setup key the page shows: an otpauth link, a QR code, or the key written out. */
+  async function findSetupKey() {
+    const link = document.querySelector('a[href^="otpauth:" i]');
+    if (link) return link.getAttribute("href");
+    const text = document.body ? document.body.innerText : "";
+    const uri = text.match(/otpauth:\/\/totp\/[^\s"'<>]+/i);
+    if (uri) return uri[0];
+    if ("BarcodeDetector" in globalThis) {
+      const detector = new BarcodeDetector({ formats: ["qr_code"] });
+      const sources = deepAll(document, "img, canvas, svg").filter((n) => {
+        const r = n.getBoundingClientRect(); return r.width >= 48 && r.height >= 48 && visible(n);
+      });
+      for (const n of sources) {
+        try {
+          let source = n;
+          if (n instanceof SVGElement) {
+            // An inline SVG QR code: draw it as an image first.
+            const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(n)], { type: "image/svg+xml" }));
+            source = await new Promise((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = reject; i.src = url; });
+            URL.revokeObjectURL(url);
+          }
+          for (const code of await detector.detect(source)) {
+            if (/^otpauth:\/\//i.test(code.rawValue)) return code.rawValue;
+          }
+        } catch { /* a cross-origin image, or not a picture */ }
+      }
+    }
+    for (const m of text.matchAll(KEY_TEXT)) {
+      const k = m[1].replace(/[ \-]/g, "");
+      if (k.length >= 16 && /[2-7]/.test(k)) return m[1];   // random keys have digits; capitalised words don't
+    }
+    return null;
+  }
+
+  async function setUpFromPage() {
+    renderList(lastServices, message("Looking for the QR code…", "busy"));
+    const key = await findSetupKey();
+    if (!key) { renderList(lastServices, message("No two-factor QR code or setup key found on this page.", "err")); return; }
+    if (!siteLogins.length) { renderList(lastServices, message("There's no saved login for this site to add the key to. Save the login first.", "err")); return; }
+    if (siteLogins.length === 1) { saveKey(key, siteLogins[0]); return; }
+    // Several logins for this site: ask which.
+    const list = el("div", "list");
+    for (const s of siteLogins) {
+      const b = el("button", "row");
+      const txt = el("div", "txt");
+      txt.append(el("div", "name", s.group ? `${s.group} › ${s.name}` : s.name));
+      if (s.username) txt.append(el("div", "sub", s.username));
+      b.append(keyIcon(), txt);
+      b.addEventListener("click", (e) => { if (e.isTrusted) saveKey(key, s); });
+      list.append(b);
+    }
+    render(message("Save the two-factor key to which login?"), list);
+  }
+
+  async function saveKey(key, s) {
+    renderList(lastServices, message("Confirm in AgentBroker…", "busy"));
+    const started = Date.now();
+    const r = await send({ type: "setupTotp", entryID: s.id, database: s.database, setupKey: key });
+    if (r.status === "ok" || filledAt >= started) closePanel();
+    else renderList(lastServices, message(explain(r, "Key not saved."), "err"));
+  }
   let codeMode = false;
   let filledAt = 0;   // when values last arrived for this frame   // the field is a verification-code box
 

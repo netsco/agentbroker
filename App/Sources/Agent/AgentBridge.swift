@@ -19,9 +19,9 @@ final class AgentBridge {
     var promptQueue: [(AgentProtocol.Request, PeerInfo, @MainActor (AgentProtocol.Response) -> Void)] = []
     var promptBusy = false
     var promptRetryScheduled = false
-    /// Entries whose login was just filled after approval (for the follow-on one-time code).
-    /// A login just filled after approval: its one-time code may follow, only for the same
-    /// source (Safari AutoFill or the same browser), site and database unlock, within 2 minutes.
+    /// A login or one-time code just filled after approval: a code for the same entry may
+    /// follow without a prompt, only for the same source (Safari AutoFill or the same
+    /// browser), site and database unlock, within 2 minutes.
     var recentFills: [UUID: (time: Date, source: String, hosts: [String], generation: Int)] = [:]
 
     var isEnabled: Bool { AppPrefs.shared.boolDefault("AgentAccessEnabled", false) }
@@ -150,7 +150,7 @@ final class AgentBridge {
     }
 
     func handle(_ req: AgentProtocol.Request, peer: PeerInfo, unlocked: Set<String> = []) -> AgentProtocol.Response {
-        if [.autofillList, .autofill, .autofillSearch, .autofillCreate, .autofillCode].contains(req.op) { return handleAutoFill(req, peer: peer) }
+        if [.autofillList, .autofill, .autofillSearch, .autofillCreate, .autofillCode, .autofillSaveTOTP].contains(req.op) { return handleAutoFill(req, peer: peer) }
         if req.op == .activity { return handleActivity(req, peer: peer) }
         // Only the SSH agent's own queued signatures (an unguessable id) get anywhere here.
         if req.op == .sshSign { return AgentSSHAgent.shared.handleSign(req) }
@@ -179,7 +179,7 @@ final class AgentBridge {
             return .init(status: .error, message: "unreachable")
         case .gitCredential:
             return handleGitCredential(req, peer: peer, session: s, allowed: allowed)
-        case .autofillList, .autofill, .autofillSearch, .autofillCreate, .autofillCode:
+        case .autofillList, .autofill, .autofillSearch, .autofillCreate, .autofillCode, .autofillSaveTOTP:
             return .init(status: .error, message: "unreachable")
         case .list:
             // Entry names and usernames only go to our own verified agentbroker-cli (CLI or MCP).
@@ -567,7 +567,7 @@ extension AgentBridge {
         // databases aren't open yet: it waits in the same queue while they're unlocked.
         let wantsOpen = [.autofillList, .autofillSearch].contains(req.op) && (peer.isOurAutoFillExtension || peer.isBrowserHost)
             && !AppController.knownClosed.isEmpty
-        if wantsOpen || [.secrets, .gitCredential, .sshSign, .autofill, .autofillCode, .autofillCreate].contains(req.op) {
+        if wantsOpen || [.secrets, .gitCredential, .sshSign, .autofill, .autofillCode, .autofillCreate, .autofillSaveTOTP].contains(req.op) {
             promptQueue.append((req, peer, reply))
             pumpPrompts()
             return
@@ -755,6 +755,7 @@ extension AgentBridge {
         case .autofillSearch: "autofill-search"
         case .autofillCreate: "autofill-create"
         case .autofillCode: "autofill-code"
+        case .autofillSaveTOTP: "autofill-save-2fa-key"
         default: "autofill"
         }
         var rec = AuditRecord(event: event, peer: peer, req: req)
@@ -854,8 +855,10 @@ extension AgentBridge {
             let matchesSite = AutoFillShared.matches(s.db, serviceHosts: hosts).contains(where: { $0.uuid == e.uuid })
             if !matchesSite { rec.detail = "entry doesn't match the requesting site" }
             if let f = recentFills[e.uuid], Date().timeIntervalSince(f.time) < 120, matchesSite,
-               f.source == AgentAuthorization.source(of: peer), f.hosts == hosts, f.generation == s.lockGeneration {
-                rec.method = "after approved login fill"
+               f.source == AgentAuthorization.source(of: peer), f.generation == s.lockGeneration,
+               // Safari's list sends the page's host, its QuickType bar the saved one: same site.
+               f.hosts.contains(where: { a in hosts.contains { b in a == b || a.hasSuffix("." + b) || b.hasSuffix("." + a) } }) {
+                rec.method = "within 2 minutes of an approved fill"
             } else {
                 let generation = s.lockGeneration
                 let site = siteLabel + (matchesSite ? "" : "  ⚠︎ " + String(format: L("this login is saved for %@"), AutoFillShared.host(resolved(s, e).url) ?? L("no website")))
@@ -869,11 +872,18 @@ extension AgentBridge {
                     return .init(status: .locked, message: "locked")
                 }
                 rec.method = decision.method
+                // A retry (a code typed too late, a 2FA set-up page) within two minutes of this
+                // approval, for the same site, needn't ask again; the window doesn't slide.
+                if matchesSite, let src = AgentAuthorization.source(of: peer) {
+                    recentFills[e.uuid] = (Date(), src, hosts, s.lockGeneration)
+                }
             }
             guard let code = try? params.codeString(at: Date()) else { return .init(status: .error, message: "The one-time code key is invalid.") }
-            recentFills[e.uuid] = nil   // one code per approval
             rec.decision = "approved"; AgentAudit.shared.record(rec)
             return .init(status: .ok, values: ["code": code])
+
+        case .autofillSaveTOTP:
+            return saveTOTP(req, peer: peer, sessions: sessions, siteLabel: siteLabel, rec: rec)
 
         default:
             guard let id = req.entryID.flatMap(UUID.init(uuidString:)) else { return .init(status: .notFound, message: "No such entry.") }
@@ -910,6 +920,97 @@ extension AgentBridge {
             AgentAudit.shared.record(rec)
             return .init(status: .ok, values: ["username": r.username, "password": s.db.resolvedPassword(e)])
         }
+    }
+}
+
+extension AgentBridge {
+    /// "Save two-factor key": a setup key from a site's 2FA page (the browser extension reads
+    /// it from the page, Safari's panel from a copied QR code) saved to the login the user
+    /// chose, after they confirm here. Replies with the first code, to finish the set-up.
+    fileprivate func saveTOTP(_ req: AgentProtocol.Request, peer: PeerInfo, sessions: [DatabaseSession],
+                              siteLabel: String, rec: AuditRecord) -> AgentProtocol.Response {
+        var rec = rec
+        guard let id = req.entryID.flatMap(UUID.init(uuidString:)) else { return .init(status: .notFound, message: "No such entry.") }
+        let setup: TOTPSetup
+        do { setup = try TOTPSetup.parse(req.setupKey ?? "") } catch {
+            rec.decision = "rejected"; rec.detail = "not a setup key"; AgentAudit.shared.record(rec)
+            return .init(status: .error, message: SetupKeyReader.explain(error))
+        }
+        let found = sessions.filter { s in s.entry(id) != nil && (req.database == nil || Self.key(s) == req.database) }
+        guard let s = found.first, let picked = s.entry(id), AutoFillShared.fillable(picked, in: s.db) else {
+            return .init(status: .notFound, message: "No such entry.")
+        }
+        // A shortcut's key is its base entry's.
+        let target: Entry = { if case .shortcut = picked.kind, let b = s.db.base(of: picked) { return b }; return picked }()
+        let title = target.group.isEmpty ? target.title : target.group + "." + target.title
+        rec.database = s.displayName; rec.entries = [title]
+        guard !s.isReadOnly else {
+            rec.decision = "failed"; rec.detail = "database is read-only"; AgentAudit.shared.record(rec)
+            return .init(status: .denied, message: "That database is open read-only in AgentBroker.")
+        }
+        let hosts = req.hosts ?? []
+        let matchesSite = AutoFillShared.matches(s.db, serviceHosts: hosts).contains { $0.uuid == picked.uuid }
+        guard !AgentAuthorization.inProgress else { return .init(status: .denied, message: "AgentBroker is busy with another request.") }
+
+        // Confirm, over whatever app you're in.
+        AgentAuthorization.inProgress = true
+        let previous = NSWorkspace.shared.frontmostApplication
+        defer { AgentAuthorization.inProgress = false; AgentAuthorization.restoreFocus(previous) }
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = String(format: L("Save the two-factor key to “%@”?"), target.title)
+        var info = [String(format: L("%@ is setting up two-factor sign-in. AgentBroker will make this login’s one-time codes from now on."), siteLabel),
+                    L("Login") + ": " + [title, target.username].filter { !$0.isEmpty }.joined(separator: " — ") + " (" + s.displayName + ")"]
+        let fromKey = [setup.issuer, setup.account, setup.parameters.digits != 6 ? String(format: L("%d-digit codes"), setup.parameters.digits) : nil]
+            .compactMap { $0 }.joined(separator: " · ")
+        if !fromKey.isEmpty { info.append(L("From the setup key") + ": " + fromKey) }
+        if !matchesSite { info.append("⚠︎ " + String(format: L("this login is saved for %@"), AutoFillShared.host(target.url) ?? L("no website"))) }
+        if !target.twoFactorKey.isEmpty {
+            info.append("⚠︎ " + L("This login already has a two-factor key. Saving replaces it: codes from the old key stop working here. Only do this if you’re setting up two-factor sign-in again."))
+        }
+        alert.informativeText = info.joined(separator: "\n\n")
+        alert.addButton(withTitle: L("Save Key"))
+        alert.addButton(withTitle: L("Cancel"))
+        if !target.twoFactorKey.isEmpty {
+            // Replacing a working key: Return mustn't do it.
+            alert.buttons[0].hasDestructiveAction = true
+            alert.buttons[0].keyEquivalent = ""
+            alert.buttons[1].keyEquivalent = "\r"
+        }
+        alert.layout()
+        alert.window.level = .modalPanel
+        alert.window.hidesOnDeactivate = false
+        alert.window.collectionBehavior.insert(.canJoinAllSpaces)
+        alert.window.orderFrontRegardless()
+        // Withdrawn if the requester gives up (Cancel in the panel).
+        let watch = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+            MainActor.assumeIsolated { if !peer.isWaiting() { NSApp.abortModal() } }
+        }
+        RunLoop.main.add(watch, forMode: .modalPanel)
+        let timeout = Timer.scheduledTimer(withTimeInterval: 120, repeats: false) { _ in MainActor.assumeIsolated { NSApp.abortModal() } }
+        RunLoop.main.add(timeout, forMode: .modalPanel)
+        let answer = alert.runModal()
+        watch.invalidate(); timeout.invalidate()
+        guard answer == .alertFirstButtonReturn else {
+            rec.decision = "denied"; AgentAudit.shared.record(rec)
+            return .init(status: .denied, message: "The user cancelled.")
+        }
+        guard !s.isLocked, var fresh = s.entry(target.uuid) else {
+            rec.decision = "locked"; AgentAudit.shared.record(rec)
+            return .init(status: .locked, message: "locked")
+        }
+        fresh.setTOTP(setup.parameters)
+        s.perform(L("Set Authenticator Secret"), touched: [fresh.uuid]) { $0.update(fresh) }
+        rec.decision = "saved"
+        rec.detail = [matchesSite ? nil : "entry doesn't match the requesting site",
+                      target.twoFactorKey.isEmpty ? nil : "replaced an existing key"].compactMap { $0 }.joined(separator: "; ").nilIfEmpty
+        AgentAudit.shared.record(rec)
+        // The code that finishes the set-up, and a retry within two minutes, without another prompt.
+        if matchesSite, let src = AgentAuthorization.source(of: peer) {
+            recentFills[picked.uuid] = (Date(), src, hosts, s.lockGeneration)
+        }
+        guard let code = try? setup.parameters.codeString(at: Date()) else { return .init(status: .ok) }
+        return .init(status: .ok, values: ["code": code])
     }
 }
 

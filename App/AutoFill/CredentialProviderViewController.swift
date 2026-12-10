@@ -11,6 +11,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     override func loadView() {
         model.cancel = { [weak self] in
+            self?.model.cancelled = true
+            BridgeClient.cancelAll()     // the app closes its approval prompt
             self?.model.log("autofill", decision: "cancelled")
             self?.extensionContext.cancelRequest(withError: NSError(domain: ASExtensionErrorDomain, code: ASExtensionError.userCanceled.rawValue))
         }
@@ -92,6 +94,10 @@ final class PickerModel: ObservableObject {
     var hosts: [String] = []
     var preselect: UUID?
     var cancel: () -> Void = {}
+    /// Set once the user cancels: late answers are ignored.
+    var cancelled = false
+    /// A code was picked for the user once (the only matching entry): never again after a denial.
+    private var autoPicked = false
     /// How the database was unlocked for this request (for the access log).
     var unlockMethod = ""
 
@@ -133,11 +139,18 @@ final class PickerModel: ObservableObject {
         DispatchQueue.global().async {
             let r = BridgeClient.send(req, timeout: 150)   // may wait while you unlock a database
             DispatchQueue.main.async {
+                guard !self.cancelled else { return }
                 // The app answered: use its approval flow even with no match for this site,
                 // so the user can search the database from here.
                 if let r, r.status == .ok, let list = r.services {
-                    self.remote = self.codeMode ? list.filter { $0.fields.contains("totp") } : list
+                    let shown = self.codeMode ? list.filter { $0.fields.contains("totp") } : list
+                    self.remote = shown
                     if let p = self.preselect, let s = list.first(where: { $0.id == p.uuidString }) { self.pickRemote(s) }
+                    else if self.codeMode, shown.count == 1, !self.autoPicked {
+                        // A code field and only one entry with a code for this site: ask for it straight away.
+                        self.autoPicked = true
+                        self.pickRemote(shown[0])
+                    }
                     else { self.compact = false }   // the picked login isn't available: show the list
                 } else {
                     // The app can't serve it: unlock here, with the full panel (master password
@@ -172,7 +185,9 @@ final class PickerModel: ObservableObject {
     /// "New login for <site>": the app asks the user to confirm (and edit) a new entry with a
     /// generated password, saves it, and returns it to fill.
     func createRemote() {
+        guard !waiting else { return }
         waiting = true
+        error = ""
         pendingName = hosts.first ?? ""
         let req = AgentProtocol.Request(op: .autofillCreate, mode: .autofill, client: "AutoFill", hosts: hosts)
         DispatchQueue.global().async {
@@ -180,6 +195,7 @@ final class PickerModel: ObservableObject {
             let r = BridgeClient.send(req, timeout: 900)
             DispatchQueue.main.async {
                 self.waiting = false
+                guard !self.cancelled else { return }
                 if let r, r.status == .ok, let u = r.values?["username"], let p = r.values?["password"] {
                     self.complete(u, p)
                 } else if let r, r.status != .denied {
@@ -190,7 +206,9 @@ final class PickerModel: ObservableObject {
     }
 
     func pickRemote(_ s: AgentProtocol.ServiceInfo) {
+        guard !waiting else { return }   // one approval at a time
         waiting = true
+        error = ""
         pendingName = [s.name, s.username].filter { !$0.isEmpty }.joined(separator: " — ")
         let req = AgentProtocol.Request(op: codeMode ? .autofillCode : .autofill, mode: .autofill, client: "AutoFill",
                                         hosts: hosts, entryID: s.id, database: s.database)
@@ -198,13 +216,15 @@ final class PickerModel: ObservableObject {
             let r = BridgeClient.send(req)
             DispatchQueue.main.async {
                 self.waiting = false
+                guard !self.cancelled else { return }
                 if let r, r.status == .ok, let code = r.values?["code"], self.codeMode {
                     self.completeCode(code)      // the app logged it
                 } else if let r, r.status == .ok, let u = r.values?["username"], let p = r.values?["password"] {
                     self.complete(u, p)          // the app logged it
-                } else if let r, r.status == .denied {
+                } else if let r, r.status != .locked {
+                    // Denied, busy, not found…: say so and stay on the list.
                     self.compact = false
-                    self.error = r.message ?? "Denied"
+                    self.error = r.message ?? NSLocalizedString("AgentBroker couldn't fill this.", comment: "")
                 } else {
                     self.compact = false
                     self.remote = nil            // app went away / locked: unlock here instead
@@ -214,11 +234,18 @@ final class PickerModel: ObservableObject {
         }
     }
 
+    /// Touch ID runs off the main thread, so the panel (and its Cancel button) stays responsive.
     func tryBiometricUnlock() {
-        guard db == nil, let id = fileUUID,
-              let p = AutoFillShared.loadPassphrase(for: id, reason: NSLocalizedString("unlock AgentBroker to fill a password", comment: "")) else { return }
-        unlockMethod = "touch-id"
-        unlock(p)
+        guard db == nil, let id = fileUUID else { return }
+        let reason = NSLocalizedString("unlock AgentBroker to fill a password", comment: "")
+        DispatchQueue.global().async {
+            let p = AutoFillShared.loadPassphrase(for: id, reason: reason)
+            DispatchQueue.main.async {
+                guard let p, !self.cancelled, self.db == nil else { return }
+                self.unlockMethod = "touch-id"
+                self.unlock(p)
+            }
+        }
     }
 
     func unlock(_ pass: String) {
@@ -331,6 +358,7 @@ struct PickerView: View {
                     VStack(spacing: 6) {
                         Image(systemName: searching ? "magnifyingglass" : "key.slash").font(.system(size: 26)).foregroundStyle(.tertiary)
                         Text(searching ? NSLocalizedString("No matching entries", comment: "")
+                                       : model.codeMode ? NSLocalizedString("No one-time code saved for this website", comment: "")
                                        : NSLocalizedString("No saved login for this website", comment: "")).font(.callout)
                         if !searching {
                             Text(NSLocalizedString("Search above to use another entry, or create a new login.", comment: ""))

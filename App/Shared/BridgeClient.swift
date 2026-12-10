@@ -3,6 +3,17 @@ import Foundation
 import AgentBrokerCore
 
 nonisolated enum BridgeClient {
+    /// Sockets of requests still waiting for an answer, so Cancel can withdraw them: the app
+    /// sees the hang-up and closes its approval prompt.
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var open: Set<Int32> = []
+
+    /// Hangs up every request still waiting; each `send` then returns nil.
+    static func cancelAll() {
+        lock.lock(); defer { lock.unlock() }
+        for fd in open { shutdown(fd, SHUT_RDWR) }
+    }
+
     /// Socket in the shared container (the sandboxed extension can't reach Application Support).
     static var socketPath: String? { AutoFillShared.container?.appendingPathComponent("agent.sock").path }
 
@@ -11,7 +22,8 @@ nonisolated enum BridgeClient {
         guard let path = socketPath else { return nil }
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return nil }
-        defer { close(fd) }
+        lock.lock(); open.insert(fd); lock.unlock()
+        defer { lock.lock(); open.remove(fd); lock.unlock(); close(fd) }
         var tv = timeval(tv_sec: Int(timeout), tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         var on: Int32 = 1
