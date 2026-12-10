@@ -378,16 +378,33 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         guard let w = window, session.isLocked else { return }
         MasterPasswordPanel.present(on: w, mode: .unlock(name: session.displayName, url: session.url)) { [weak self] result in
             guard let self, case .ok(let pass, _) = result else { return }
-            do {
-                try self.session.unlock(passphrase: pass)
-                if let u = self.session.url { SavedUnlock.opened(u, passphrase: pass) }
-                self.expandInitially()
-                if self.session.openedLocked { self.session.openedLocked = false; ExpiryWarning.checkOnOpen(session: self.session) }
-                self.reopenDrafts()
-            } catch {
-                if case PWSError.wrongPassphrase = error, let u = self.session.url { _ = SavedUnlock.failed(u) }
-                Alerts.error(error.localizedDescription)
-            }
+            self.finishUnlock(pass)
+        }
+    }
+
+    /// The unlock dialog on its own, without bringing this window forward (Quick Find).
+    /// A wrong password asks again; `then` runs once it's unlocked or cancelled.
+    func unlockStandalone(requester: String? = nil, then: @escaping @MainActor () -> Void) {
+        guard session.isLocked else { then(); return }
+        MasterPasswordPanel.presentModal(mode: .unlock(name: session.displayName, url: session.url), requester: requester) { [weak self] result in
+            guard let self, case .ok(let pass, _) = result else { then(); return }
+            if (self.finishUnlock(pass) as? PWSError) == .wrongPassphrase { self.unlockStandalone(requester: requester, then: then) } else { then() }
+        }
+    }
+
+    /// Unlocks with `pass`; returns the error (already shown), if any.
+    @discardableResult private func finishUnlock(_ pass: String) -> Error? {
+        do {
+            try session.unlock(passphrase: pass)
+            if let u = session.url { SavedUnlock.opened(u, passphrase: pass) }
+            expandInitially()
+            if session.openedLocked { session.openedLocked = false; ExpiryWarning.checkOnOpen(session: session) }
+            reopenDrafts()
+            return nil
+        } catch {
+            if case PWSError.wrongPassphrase = error, let u = session.url { _ = SavedUnlock.failed(u) }
+            Alerts.error(error.localizedDescription)
+            return error
         }
     }
 

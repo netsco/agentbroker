@@ -18,9 +18,13 @@ enum QuickFind {
     /// A database's name (colours tell same-named databases apart).
     static func label(for url: URL?, name: String, alwaysFolder: Bool = false) -> String { name }
 
-    static func show() {
-        previous = NSWorkspace.shared.frontmostApplication
-        if previous == NSRunningApplication.current { previous = nil }
+    /// `keepPrevious`: coming back after an unlock dialog, so return to the app the user
+    /// was in before, not AgentBroker.
+    static func show(keepPrevious: Bool = false) {
+        if !keepPrevious {
+            previous = NSWorkspace.shared.frontmostApplication
+            if previous == NSRunningApplication.current { previous = nil }
+        }
         let p = panel ?? QuickFindPanel()
         panel = p
         p.model.reset()
@@ -193,12 +197,17 @@ final class QuickFindModel: ObservableObject {
         DispatchQueue.main.async { AppController.shared.ensureOpen(list, quietly: true, requester: L("Quick Find")) { QuickFind.show() } }
     }
 
+    /// Unlocks a locked database with a dialog of its own (its window stays where it is),
+    /// then brings Quick Find back to search it.
     func unlock(_ s: DatabaseSession) {
         QuickFind.close(restoreFocus: false)
         guard let wc = AppController.shared.windows.first(where: { $0.session === s }) else { return }
-        NSApp.activate(ignoringOtherApps: true)
-        wc.window?.makeKeyAndOrderFront(nil)
-        wc.unlockPrompt()
+        // After the click that started this (see openOnDemand).
+        DispatchQueue.main.async {
+            wc.unlockStandalone(requester: L("Quick Find")) {
+                if s.isLocked { QuickFind.restorePrevious() } else { QuickFind.show(keepPrevious: true) }
+            }
+        }
     }
 }
 
